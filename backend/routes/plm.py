@@ -4,6 +4,7 @@ from typing import Optional, List
 from fastapi import APIRouter, HTTPException, Request, Depends, Query
 from bson import ObjectId
 from datetime import datetime, timezone
+from auth import require_roles
 
 from models.plm import (
     DEFAULT_PLM_FOLDERS,
@@ -369,6 +370,7 @@ async def rollback_plm_document_version(style_id: str, doc_id: str, target_versi
 @plm_router.delete("/styles/{style_id}/documents/{doc_id}")
 async def delete_plm_document(style_id: str, doc_id: str, request: Request):
     u = await _get_user(request)
+    require_roles("admin", "manager", "production_manager")(u)
     db = _get_db(request)
 
     try:

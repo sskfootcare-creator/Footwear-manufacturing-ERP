@@ -76,7 +76,7 @@ const ROUTE_PERMISSIONS = {
   "production": { roles: ["admin", "manager", "production"], modules: ["production"] },
   "defects": { roles: ["admin", "manager", "production"], modules: ["production"] },
   "costing": { roles: ["admin", "manager"], modules: ["orders_sales", "production"] },
-  "b2b-profitability": { roles: ["admin", "manager"], modules: ["reports", "orders_sales"] },
+  "b2b-profitability": { roles: ["admin", "manager", "ca", "accountant"], modules: ["reports"] },
   "reports": { roles: ["admin", "manager"], modules: ["reports"] },
   "invoices": { roles: ["admin", "manager", "sales"], modules: ["orders_sales"] },
   "gmail-inbox": { roles: ["admin", "manager", "sales"], modules: ["orders_sales", "reports", "settings_admin"] },
@@ -87,7 +87,7 @@ const ROUTE_PERMISSIONS = {
   "online-pipeline": { roles: ["admin", "manager"], modules: ["online", "production"] },
   "ready-stock": { roles: ["admin", "manager"], modules: ["online", "inventory"] },
   "online-orders": { roles: ["admin", "manager", "sales"], modules: ["online"] },
-  "online-profitability": { roles: ["admin", "manager"], modules: ["online", "reports"] },
+  "online-profitability": { roles: ["admin", "manager", "ca", "accountant"], modules: ["reports"] },
   "warehouse": { roles: ["admin", "manager", "production"], modules: ["online", "inventory"] },
   "picklists": { roles: ["admin", "manager", "production"], modules: ["online", "inventory"] },
   "warehouse/reports": { roles: ["admin", "manager"], modules: ["online", "reports"] },
@@ -97,7 +97,7 @@ const ROUTE_PERMISSIONS = {
   "order-import-formats": { roles: ["admin"], modules: ["settings_admin"] },
   "settings": { roles: ["admin", "manager"], modules: ["settings_admin"] },
   "users": { roles: ["admin"], modules: ["settings_admin"] },
-  "investors": { roles: ["admin", "manager"], modules: ["orders_sales", "settings_admin"] },
+  "investors": { roles: ["admin", "manager", "ca", "accountant"], modules: ["reports", "settings_admin"] },
 };
 
 function RouteGuard({ path, children }) {
@@ -107,19 +107,58 @@ function RouteGuard({ path, children }) {
   const rule = ROUTE_PERMISSIONS[path];
   if (!rule) return children;
 
+  if (rule.roles && rule.roles.length === 1 && rule.roles[0] === "admin") {
+    return <Navigate to="/" replace />;
+  }
+
+  if (rule.modules && Array.isArray(user.modules)) {
+    const hasModule = rule.modules.some((m) => user.modules.includes(m));
+    if (!hasModule) {
+      return <Navigate to="/" replace />;
+    }
+    return children;
+  }
+
   if (rule.roles && !rule.roles.includes(user.role)) {
     return <Navigate to="/" replace />;
   }
 
+  return children;
+}
+
+const MODULE_HOME_ROUTES = [
+  ["daily_tasks", "/daily-tasks"],
+  ["production", "/production"],
+  ["inventory", "/inventory"],
+  ["workers", "/workers"],
+  ["orders_sales", "/pos"],
+  ["procurement", "/vendors"],
+  ["online", "/online-orders"],
+  ["reports", "/reports"],
+  ["settings_admin", "/settings"],
+];
+
+function HomeLanding() {
+  const { user } = useAuth();
+  if (!user) return null;
+  if (user.role === "admin") return <Dashboard />;
+
   const userModules = Array.isArray(user.modules) ? user.modules : [];
-  if (rule.modules && userModules.length > 0) {
-    const hasModule = rule.modules.some((m) => userModules.includes(m));
-    if (!hasModule) {
-      return <Navigate to="/" replace />;
-    }
+  const match = MODULE_HOME_ROUTES.find(([mod]) => userModules.includes(mod));
+  if (match) {
+    return <Navigate to={match[1]} replace />;
   }
 
-  return children;
+  return (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center text-center p-6">
+      <div className="max-w-md bg-white border border-slate-200 rounded-2xl p-6 space-y-2 shadow-sm">
+        <h2 className="text-base font-bold text-[#0F172A]">No Modules Assigned</h2>
+        <p className="text-xs text-slate-500">
+          Your account does not have any active module permissions in the Modular Permissions Matrix. Please contact your Administrator.
+        </p>
+      </div>
+    </div>
+  );
 }
 
 function Protected({ children }) {

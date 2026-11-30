@@ -78,6 +78,8 @@ class DailyListItemCreate(BaseModel):
     estimated_amount: Optional[float] = 0.0
     actual_amount: Optional[float] = None
     shop_note: Optional[str] = ""
+    bank_account_id: Optional[str] = None
+    bank_account_name: Optional[str] = None
 
 
 class DailyListItemUpdate(BaseModel):
@@ -88,6 +90,8 @@ class DailyListItemUpdate(BaseModel):
     actual_amount: Optional[float] = None
     shop_note: Optional[str] = None
     done: Optional[bool] = None
+    bank_account_id: Optional[str] = None
+    bank_account_name: Optional[str] = None
 
 
 class DailyListSettleIn(BaseModel):

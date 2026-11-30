@@ -160,17 +160,18 @@ def calculate_standard_strip(
     else:
         roll_len = max(0.1, float(roll_length_meters or 1.0))
 
-    # Yield calculation based on cutting orientation
+    # Yield calculation based on cutting orientation (slitting knife has 0 kerf loss across defined material width)
+    strip_usable_w = max(10.0, float(actual_roll_width_mm))
     if cut_orientation == "across_width":
         # Strips cut crosswise across material roll width (guillotine / cross-cut)
-        cuts_per_meter = max(1, int(1000.0 // (cut_w + kerf_mm)))
-        strips_per_cut = 1 if length_mm >= (usable_width_mm * 0.95) else max(1, int(usable_width_mm // length_mm))
+        cuts_per_meter = max(1, int(1000.0 // cut_w))
+        strips_per_cut = 1 if length_mm >= (strip_usable_w * 0.95) else max(1, int(strip_usable_w // length_mm))
         laces_yield_per_meter = round(float(cuts_per_meter * strips_per_cut), 2)
         lanes = cuts_per_meter
         total_lace_meters_per_roll_meter = round((laces_yield_per_meter * length_mm) / 1000.0, 2)
     else:
-        # Continuous slitting lanes across roll usable width
-        lanes = max(1, int((usable_width_mm + kerf_mm) // (cut_w + kerf_mm)))
+        # Continuous slitting lanes across material width
+        lanes = max(1, int(strip_usable_w // cut_w))
         total_mm_lace_per_meter_roll = lanes * 1000.0
         total_lace_meters_per_roll_meter = round(lanes * 1.0, 2)
         laces_yield_per_meter = round(total_mm_lace_per_meter_roll / length_mm, 2) if length_mm > 0 else 0.0
@@ -929,6 +930,7 @@ def _normalize_polygon_to_box(
     raw_pts: Optional[List[List[float]]],
     target_w: float,
     target_h: float,
+    is_rectangle: bool = False,
 ) -> tuple[str, str]:
     """Normalizes polygon coordinates strictly inside [0, target_w] x [0, target_h].
     If raw points aspect ratio is opposite to target bounding box (e.g. piece was scanned
@@ -940,15 +942,23 @@ def _normalize_polygon_to_box(
     target_h = max(1.0, float(target_h))
 
     if not raw_pts or len(raw_pts) < 3:
-        pts = [
-            [round(target_w * 0.05, 1), round(target_h * 0.15, 1)],
-            [round(target_w * 0.50, 1), 0.0],
-            [round(target_w * 0.95, 1), round(target_h * 0.15, 1)],
-            [round(target_w, 1), round(target_h * 0.50, 1)],
-            [round(target_w * 0.90, 1), round(target_h, 1)],
-            [round(target_w * 0.10, 1), round(target_h, 1)],
-            [0.0, round(target_h * 0.50, 1)],
-        ]
+        if is_rectangle:
+            pts = [
+                [0.0, 0.0],
+                [round(target_w, 1), 0.0],
+                [round(target_w, 1), round(target_h, 1)],
+                [0.0, round(target_h, 1)],
+            ]
+        else:
+            pts = [
+                [round(target_w * 0.05, 1), round(target_h * 0.15, 1)],
+                [round(target_w * 0.50, 1), 0.0],
+                [round(target_w * 0.95, 1), round(target_h * 0.15, 1)],
+                [round(target_w, 1), round(target_h * 0.50, 1)],
+                [round(target_w * 0.90, 1), round(target_h, 1)],
+                [round(target_w * 0.10, 1), round(target_h, 1)],
+                [0.0, round(target_h * 0.50, 1)],
+            ]
     else:
         min_x = min(p[0] for p in raw_pts)
         max_x = max(p[0] for p in raw_pts)
@@ -1010,9 +1020,9 @@ def _compute_interlocking_offsets(
     h = max(10.0, float(h))
     kerf_mm = max(1.5, float(kerf_mm or 2.5))
 
-    default_AB = max(kerf_mm, round(w * 0.45, 1))
-    default_BA = max(kerf_mm, round(w * 0.45, 1))
-    default_dy = max(10.0, round(h * 0.88 + kerf_mm, 1))
+    default_AB = round(w + kerf_mm, 1)
+    default_BA = round(w + kerf_mm, 1)
+    default_dy = max(10.0, round(h + kerf_mm, 1))
 
     if not raw_pts or len(raw_pts) < 3:
         return default_AB, default_BA, default_dy
@@ -1250,7 +1260,8 @@ def _simulate_roll_nesting(
 
         # Extract points for normalization
         pts = p.get("local_points_mm") or []
-        norm_path, inv_path = _normalize_polygon_to_box(pts, best_w, best_l)
+        is_rect = bool(p.get("is_straight_measurement") or str(p_id).startswith("manual_") or p.get("component_type") == "strap")
+        norm_path, inv_path = _normalize_polygon_to_box(pts, best_w, best_l, is_rectangle=is_rect)
 
         piece_specs.append({
             "piece_id": p_id,

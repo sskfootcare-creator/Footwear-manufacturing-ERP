@@ -20,6 +20,7 @@ from models.daily_tasks import (
 )
 from models.expenses import EXPENSE_CATEGORIES
 from routes.banking import sync_bank_account_balance
+from auth import require_module
 
 log = logging.getLogger(__name__)
 
@@ -75,17 +76,29 @@ def _get_db(request: Request):
     return getattr(server, "db", None)
 
 
+def _can_access_finance(user: dict) -> bool:
+    role = (user.get("role") or "").lower()
+    if role in ("admin", "ca", "accountant"):
+        return True
+    mods = set(user.get("modules") or [])
+    return bool(mods.intersection({"reports", "settings_admin"}))
+
+
 async def _get_user(request: Request) -> dict:
     user = getattr(request.state, "user", None)
-    if user:
-        return user
-    import server
-    if getattr(server, "get_current_user", None) is not None:
-        return await server.get_current_user(request)
-    from auth import get_current_user_factory
-    db = _get_db(request)
-    fn = await get_current_user_factory(db)
-    return await fn(request)
+    if not user:
+        import server
+        if getattr(server, "get_current_user", None) is not None:
+            user = await server.get_current_user(request)
+        else:
+            from auth import get_current_user_factory
+            db = _get_db(request)
+            fn = await get_current_user_factory(db)
+            user = await fn(request)
+    if (user.get("role") or "").lower() == "worker":
+        raise HTTPException(403, "Access denied for worker role")
+    require_module("daily_tasks")(user)
+    return user
 
 
 async def _create_notification(db, user_id: Optional[str], title: str, message: str, link: str = "/daily-tasks", notif_type: str = "daily_task"):
@@ -187,9 +200,9 @@ async def list_daily_tasks(
                 "role": u.get("role") or "staff",
             })
 
-    # Load active bank accounts for shopping list settlement
+    # Load active bank accounts only for users with financial access
     bank_accounts = []
-    if hasattr(db, "bank_accounts") and db.bank_accounts is not None:
+    if _can_access_finance(user) and hasattr(db, "bank_accounts") and db.bank_accounts is not None:
         b_docs = await db.bank_accounts.find({"active": {"$ne": False}}).sort("name", 1).to_list(100)
         bank_accounts = [_stringify(b) for b in b_docs]
 
@@ -480,10 +493,18 @@ async def create_daily_list(payload: DailyListCreate, request: Request):
 @daily_tasks_router.post("/daily-lists/{list_id}/items", status_code=201)
 async def add_daily_list_item(list_id: str, payload: DailyListItemCreate, request: Request):
     db = _get_db(request)
-    await _get_user(request)
+    user = await _get_user(request)
     list_doc = await db.daily_lists.find_one({"_id": _oid(list_id)})
     if not list_doc:
         raise HTTPException(404, "List not found")
+
+    planned_bank_id = None
+    planned_bank_name = None
+    if payload.bank_account_id and _can_access_finance(user) and hasattr(db, "bank_accounts") and db.bank_accounts is not None:
+        b_doc = await db.bank_accounts.find_one({"_id": _oid(payload.bank_account_id)})
+        if b_doc:
+            planned_bank_id = str(b_doc["_id"])
+            planned_bank_name = b_doc.get("name") or b_doc.get("bank_name") or payload.bank_account_name
 
     item = {
         "id": uuid.uuid4().hex[:12],
@@ -497,7 +518,8 @@ async def add_daily_list_item(list_id: str, payload: DailyListItemCreate, reques
         "settled": False,
         "expense_id": None,
         "settlement_mode": None,
-        "bank_account_id": None,
+        "bank_account_id": planned_bank_id,
+        "bank_account_name": planned_bank_name,
         "created_at": _now_iso(),
     }
     await db.daily_lists.update_one(
@@ -573,6 +595,8 @@ async def settle_daily_list(list_id: str, payload: DailyListSettleIn, request: R
     """Sum bought & unsettled items, record Expenses, and Transfer or Withdraw from Bank Account."""
     db = _get_db(request)
     user = await _get_user(request)
+    if not _can_access_finance(user):
+        raise HTTPException(403, "Financial permission (Admin, CA, Accountant, or Reports) required to settle lists.")
     user_name = user.get("name") or user.get("email") or "User"
 
     list_doc = await db.daily_lists.find_one({"_id": _oid(list_id)})
@@ -647,6 +671,7 @@ async def settle_daily_list(list_id: str, payload: DailyListSettleIn, request: R
             it["expense_id"] = eid
             it["settlement_mode"] = payload.settlement_mode
             it["bank_account_id"] = bank_account_id
+            it["bank_account_name"] = bank_label
 
     settlement_record = {
         "id": uuid.uuid4().hex[:10],

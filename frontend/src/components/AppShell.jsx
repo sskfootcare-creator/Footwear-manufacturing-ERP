@@ -22,24 +22,24 @@ const NAV_GROUPS = [
     title: "Core Operations",
     workspaces: ["b2b", "online", "management"],
     items: [
-      { to: "/",                    label: "Dashboard",            icon: LayoutDashboard, end: true, roles: ["admin","manager","production","sales"] },
-      { to: "/daily-tasks",         label: "Daily Tasks & Lists",  icon: ClipboardList,   module: "daily_tasks" },
-      { to: "/samples",             label: "Sample Development",   icon: Sparkles,        roles: ["admin","manager","production","sales"] },
-      { to: "/styles",              label: "Styles Master",        icon: Layers,          roles: ["admin","manager","sales"] },
-      { to: "/plm",                 label: "Digital Style Folder", icon: BookOpen,        roles: ["admin","manager","production","sales"] },
-      { to: "/patterns",            label: "Pattern Manager",      icon: Layers,          roles: ["admin","manager","production"] },
-      { to: "/tooling",             label: "Tooling & Sole Moulds",icon: Hammer,          roles: ["admin","manager","production"] },
-      { to: "/materials",           label: "Materials",            icon: Boxes,           roles: ["admin","manager"] },
-      { to: "/inventory",           label: "Raw Material Inventory",icon: Warehouse,       roles: ["admin","manager","production"] },
-      { to: "/components",          label: "Component Inventory",  icon: Package,         roles: ["admin","manager","production"] },
-      { to: "/workers",             label: "Workers",              icon: HardHat,         roles: ["admin","manager","production"] },
-      { to: "/payroll",             label: "Payroll",              icon: IndianRupee,     roles: ["admin","manager"] },
-      { to: "/expenses",            label: "Expenses & P&L",       icon: IndianRupee,     roles: ["admin","manager"] },
-      { to: "/bank-reconciliation", label: "Bank Reconciliation",  icon: Landmark,        roles: ["admin","manager"] },
-      { to: "/listing-formats",     label: "Listing Formats",      icon: FileText,        roles: ["admin"] },
-      { to: "/order-import-formats",label: "Order Import Formats", icon: FileText,        roles: ["admin"] },
-      { to: "/settings",            label: "Settings",             icon: SettingsIcon,    roles: ["admin","manager"] },
-      { to: "/users",               label: "Users",                icon: Users,           roles: ["admin"] },
+      { to: "/",                    label: "Dashboard",            icon: LayoutDashboard, end: true },
+      { to: "/daily-tasks",         label: "Daily Tasks & Lists",  icon: ClipboardList,   modules: ["daily_tasks"] },
+      { to: "/samples",             label: "Sample Development",   icon: Sparkles,        modules: ["production", "orders_sales"] },
+      { to: "/styles",              label: "Styles Master",        icon: Layers,          modules: ["production", "orders_sales"] },
+      { to: "/plm",                 label: "Digital Style Folder", icon: BookOpen,        modules: ["production"] },
+      { to: "/patterns",            label: "Pattern Manager",      icon: Layers,          modules: ["production"] },
+      { to: "/tooling",             label: "Tooling & Sole Moulds",icon: Hammer,          modules: ["production"] },
+      { to: "/materials",           label: "Materials",            icon: Boxes,           modules: ["inventory", "procurement"] },
+      { to: "/inventory",           label: "Raw Material Inventory",icon: Warehouse,       modules: ["inventory"] },
+      { to: "/components",          label: "Component Inventory",  icon: Package,         modules: ["inventory", "production"] },
+      { to: "/workers",             label: "Workers",              icon: HardHat,         modules: ["workers"] },
+      { to: "/payroll",             label: "Payroll",              icon: IndianRupee,     modules: ["workers", "settings_admin"] },
+      { to: "/expenses",            label: "Expenses & P&L",       icon: IndianRupee,     modules: ["reports", "settings_admin"] },
+      { to: "/bank-reconciliation", label: "Bank Reconciliation",  icon: Landmark,        modules: ["reports", "settings_admin"] },
+      { to: "/listing-formats",     label: "Listing Formats",      icon: FileText,        modules: ["settings_admin"], roles: ["admin"] },
+      { to: "/order-import-formats",label: "Order Import Formats", icon: FileText,        modules: ["settings_admin"], roles: ["admin"] },
+      { to: "/settings",            label: "Settings",             icon: SettingsIcon,    modules: ["settings_admin"] },
+      { to: "/users",               label: "Users",                icon: Users,           modules: ["settings_admin"], roles: ["admin"] },
     ],
   },
   {
@@ -47,19 +47,19 @@ const NAV_GROUPS = [
     title: "B2B Manufacturing",
     workspaces: ["b2b", "management"],
     items: [
-      { to: "/pos",        label: "POs",          icon: FileText,    roles: ["admin","manager","sales"] },
-      { to: "/production", label: "Production",   icon: Hammer,      roles: ["admin","manager","production"] },
-      { to: "/vendors",    label: "Vendors",      icon: Truck,       roles: ["admin","manager"] },
-      { to: "/vendor-pos", label: "Vendor POs",   icon: FileText,    roles: ["admin","manager"] },
-      { to: "/invoices",   label: "Invoices",     icon: ReceiptIndianRupee, roles: ["admin","manager","sales"] },
-      { to: "/gmail-inbox", label: "Gmail Automation", icon: MailCheck, roles: ["admin","manager","sales"] },
-      { to: "/investors",  label: "Investors & Funding", icon: Landmark, roles: ["admin","manager"] },
-      { to: "/clients",    label: "Clients",      icon: BookOpen,    roles: ["admin","manager","sales"] },
-      { to: "/costing",           label: "Costing",           icon: Calculator,  roles: ["admin","manager"] },
-      { to: "/b2b-profitability", label: "B2B Profitability", icon: TrendingUp,  roles: ["admin","manager"] },
-      { to: "/defects",           label: "Defects",           icon: AlertOctagon,roles: ["admin","manager","production"] },
-      { to: "/reports",    label: "Reports",      icon: BarChart3,   roles: ["admin","manager"] },
-      { to: "/analytics",  label: "Analytics & Intelligence", icon: TrendingUp, roles: ["admin","manager","production","sales"] },
+      { to: "/pos",        label: "POs",          icon: FileText,    modules: ["orders_sales"] },
+      { to: "/production", label: "Production",   icon: Hammer,      modules: ["production"] },
+      { to: "/vendors",    label: "Vendors",      icon: Truck,       modules: ["procurement"] },
+      { to: "/vendor-pos", label: "Vendor POs",   icon: FileText,    modules: ["procurement"] },
+      { to: "/invoices",   label: "Invoices",     icon: ReceiptIndianRupee, modules: ["orders_sales"] },
+      { to: "/gmail-inbox", label: "Gmail Automation", icon: MailCheck, modules: ["orders_sales", "reports", "settings_admin"] },
+      { to: "/investors",  label: "Investors & Funding", icon: Landmark, modules: ["reports", "settings_admin"] },
+      { to: "/clients",    label: "Clients",      icon: BookOpen,    modules: ["orders_sales"] },
+      { to: "/costing",           label: "Costing",           icon: Calculator,  modules: ["orders_sales", "production"] },
+      { to: "/b2b-profitability", label: "B2B Profitability", icon: TrendingUp,  modules: ["reports"] },
+      { to: "/defects",           label: "Defects",           icon: AlertOctagon,modules: ["production"] },
+      { to: "/reports",    label: "Reports",      icon: BarChart3,   modules: ["reports"] },
+      { to: "/analytics",  label: "Analytics & Intelligence", icon: TrendingUp, modules: ["reports"] },
     ],
   },
   {
@@ -67,16 +67,16 @@ const NAV_GROUPS = [
     title: "Online Commerce",
     workspaces: ["online", "management"],
     items: [
-      { to: "/online-pipeline",      label: "Online Style Pipeline", icon: Layers,       roles: ["admin","manager"] },
-      { to: "/sku-map",              label: "SKU Mapping",           icon: ArrowLeftRight,roles: ["admin","manager"] },
-      { to: "/ready-stock",          label: "Ready Stock",           icon: Boxes,         roles: ["admin","manager"] },
-      { to: "/online-orders",        label: "Online Orders",         icon: ShoppingBag,   roles: ["admin","manager","sales"] },
-      { to: "/online-profitability", label: "Profitability",         icon: BarChart3,     roles: ["admin","manager"] },
-      { to: "/warehouse",            label: "Warehouse",             icon: Warehouse,     roles: ["admin","manager","production"] },
-      { to: "/picklists",            label: "Picklists",             icon: ClipboardList, roles: ["admin","manager","production"] },
-      { to: "/mobile/picklist",      label: "Mobile Picker Flow",    icon: ClipboardList, roles: ["admin","manager","production"] },
-      { to: "/warehouse/reports",    label: "Warehouse Reports",     icon: BarChart3,     roles: ["admin","manager"] },
-      { to: "/pending-list",         label: "Pending Product List",  icon: PackageOpen,   roles: ["admin","manager","production"] },
+      { to: "/online-pipeline",      label: "Online Style Pipeline", icon: Layers,       modules: ["online", "production"] },
+      { to: "/sku-map",              label: "SKU Mapping",           icon: ArrowLeftRight,modules: ["online"] },
+      { to: "/ready-stock",          label: "Ready Stock",           icon: Boxes,         modules: ["online", "inventory"] },
+      { to: "/online-orders",        label: "Online Orders",         icon: ShoppingBag,   modules: ["online"] },
+      { to: "/online-profitability", label: "Profitability",         icon: BarChart3,     modules: ["reports"] },
+      { to: "/warehouse",            label: "Warehouse",             icon: Warehouse,     modules: ["online", "inventory"] },
+      { to: "/picklists",            label: "Picklists",             icon: ClipboardList, modules: ["online", "inventory"] },
+      { to: "/mobile/picklist",      label: "Mobile Picker Flow",    icon: ClipboardList, modules: ["online", "inventory"] },
+      { to: "/warehouse/reports",    label: "Warehouse Reports",     icon: BarChart3,     modules: ["online", "reports"] },
+      { to: "/pending-list",         label: "Pending Product List",  icon: PackageOpen,   modules: ["online", "inventory"] },
     ],
   },
 ];
@@ -189,6 +189,18 @@ export function useWorkspace() {
 
 
 
+function isNavItemVisible(n, user) {
+  const userRole = typeof user === "object" ? user?.role : user;
+  if (!userRole || userRole === "admin") return true;
+  if (n.roles && n.roles.includes("admin") && n.roles.length === 1) return false;
+  const userModules = typeof user === "object" && Array.isArray(user?.modules) ? user.modules : null;
+  const reqModules = n.modules || (n.module ? [n.module] : null);
+  if (reqModules && userModules) {
+    return reqModules.some((m) => userModules.includes(m));
+  }
+  return !n.roles || n.roles.includes(userRole);
+}
+
 function visibleGroups(workspace, user) {
   const userRole = typeof user === "object" ? user?.role : user;
   const userModules = typeof user === "object" && Array.isArray(user?.modules) ? user.modules : null;
@@ -199,13 +211,7 @@ function visibleGroups(workspace, user) {
       if (!userModules.includes(g.module)) return null;
     }
 
-    const items = g.items.filter((n) => {
-      if (userRole === "admin") return true;
-      if (n.module && userModules) {
-        return userModules.includes(n.module);
-      }
-      return !userRole || !n.roles || n.roles.includes(userRole);
-    });
+    const items = g.items.filter((n) => isNavItemVisible(n, user));
     return items.length ? { ...g, items } : null;
   }).filter(Boolean);
 }
@@ -538,14 +544,13 @@ function UserMenuPopover({ user, workspace, onSwitch, onLogout, open, onToggle }
 /* ─────────────────────────────────────────────────────────────────────────────
    MOBILE: BOTTOM TAB BAR
    ───────────────────────────────────────────────────────────────────────────── */
-function BottomTabBar({ workspace, onMoreOpen, userRole }) {
+function BottomTabBar({ workspace, onMoreOpen, user }) {
   const tabs = (WORKSPACE_TABS[workspace] || WORKSPACE_TABS.management).filter(
     (t) => {
-      // Find the nav item and check role
-      if (!userRole) return true;
+      if (!user) return true;
       const allItems = NAV_GROUPS.flatMap((g) => g.items);
       const navItem = allItems.find((n) => n.to === t.to);
-      return !navItem || navItem.roles.includes(userRole);
+      return !navItem || isNavItemVisible(navItem, user);
     }
   );
 
@@ -987,7 +992,7 @@ export default function AppShell() {
       <BottomTabBar
         workspace={workspace}
         onMoreOpen={openMore}
-        userRole={user?.role}
+        user={user}
       />
     </div>
   );

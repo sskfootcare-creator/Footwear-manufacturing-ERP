@@ -239,7 +239,7 @@ class InsoleSpec(BaseModel):
 
 
 class SoleSpec(BaseModel):
-    sole_material: Literal["PVC", "PU", "TPR", "Neolite", "Sheet Sole", "Rubber", "EVA", "Other"] = "TPR"
+    sole_material: str = "TPR"
     sole_type: Literal["ready_made", "die_cut"] = "ready_made"
     mould_name: Optional[str] = ""
     sole_shape: Optional[str] = "Round"

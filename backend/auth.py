@@ -221,7 +221,7 @@ ERP_MODULES = {
 ROLE_DEFAULT_MODULES = {
     "admin": list(ERP_MODULES.keys()),
     "ca": ["orders_sales", "procurement", "reports"],
-    "accountant": ["orders_sales", "procurement"],
+    "accountant": ["orders_sales", "procurement", "reports"],
     "production_manager": ["production", "inventory", "workers", "procurement", "daily_tasks"],
     "production": ["production", "inventory", "daily_tasks"],
     "inventory_manager": ["inventory", "procurement", "daily_tasks"],
@@ -285,25 +285,48 @@ def require_module(*modules: str):
     return checker
 
 ROUTE_MODULE_MAP = {
+    "/api/dashboard": ["settings_admin"],
+    "/api/daily-tasks": ["daily_tasks"],
+    "/api/daily-lists": ["daily_tasks"],
     "/api/inventory": ["inventory"],
     "/api/materials": ["inventory", "procurement"],
     "/api/components": ["inventory", "production"],
     "/api/workers": ["workers"],
+    "/api/payroll": ["workers", "settings_admin"],
+    "/api/staff-payroll": ["workers", "settings_admin"],
     "/api/pos": ["orders_sales"],
     "/api/invoices": ["orders_sales"],
+    "/api/clients": ["orders_sales"],
+    "/api/costing": ["orders_sales", "production"],
+    "/api/investors": ["reports", "settings_admin"],
     "/api/packing": ["orders_sales", "online"],
     "/api/vendors": ["procurement", "production"],
     "/api/purchase-orders": ["procurement"],
+    "/api/vendor-pos": ["procurement"],
     "/api/grn": ["procurement"],
     "/api/wms": ["online", "inventory"],
     "/api/online-orders": ["online"],
     "/api/online-returns": ["online"],
+    "/api/sku-map": ["online"],
+    "/api/online-pipeline": ["online", "production"],
+    "/api/ready-stock": ["online", "inventory"],
+    "/api/picklists": ["online", "inventory"],
     "/api/reports": ["reports"],
+    "/api/analytics": ["reports"],
+    "/api/expenses": ["reports", "settings_admin"],
+    "/api/banking": ["reports", "settings_admin"],
+    "/api/email-inbox": ["orders_sales", "reports", "settings_admin"],
     "/api/plm": ["production"],
     "/api/jobs": ["production"],
+    "/api/samples": ["production", "orders_sales"],
+    "/api/patterns": ["production"],
+    "/api/tooling": ["production"],
+    "/api/defects": ["production"],
     "/api/styles": ["production", "orders_sales"],
     "/api/users": ["settings_admin"],
     "/api/settings": ["settings_admin"],
+    "/api/listing-formats": ["settings_admin"],
+    "/api/order-import-formats": ["settings_admin"],
 }
 
 
@@ -480,6 +503,8 @@ async def get_current_user_factory(db):
                 user = await active_db.users.find_one({"_id": ObjectId(payload["sub"])})
                 if not user:
                     raise HTTPException(status_code=401, detail="User not found")
+                if not user.get("active", True):
+                    raise HTTPException(status_code=401, detail="Account is deactivated")
                 user["id"] = str(user["_id"])
                 user.pop("_id", None)
                 user.pop("password_hash", None)
@@ -547,6 +572,8 @@ async def get_current_user_factory(db):
             user = await active_db.users.find_one({"_id": ObjectId(payload["sub"])})
             if not user:
                 raise HTTPException(status_code=401, detail="User not found")
+            if not user.get("active", True):
+                raise HTTPException(status_code=401, detail="Account is deactivated")
             user["id"] = str(user["_id"])
             user.pop("_id", None)
             user.pop("password_hash", None)

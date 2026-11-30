@@ -854,17 +854,31 @@ export default function PatternYieldModal({
     }
   };
 
-  // Add a Manual Component Piece without scanning
+  // Add a Manual Component / Straight Strap Piece by Measurements (without scanning)
+  const [newPieceShape, setNewPieceShape] = useState("straight");
   const handleAddManualPiece = () => {
     const lMm = parseInputToMm(newPieceLength) || 120.0;
     const wMm = parseInputToMm(newPieceWidth) || 60.0;
-    const areaSqcm = parseFloat(((lMm * wMm) / 100.0 * 0.85).toFixed(2));
+    const shapeFactor = newPieceShape === "straight" ? 1.0 : 0.85;
+    const areaSqcm = parseFloat(((lMm * wMm) / 100.0 * shapeFactor).toFixed(2));
     const pcsPerPair = parseInt(newPiecePcsPerPair) || 2;
+    const targetComp =
+      activeScanCategory === "lining"
+        ? "lining"
+        : activeScanCategory === "canvas"
+        ? "canvas_backing"
+        : "upper";
+    const defaultName =
+      activeScanCategory === "lining"
+        ? "Lining Strap / Piece"
+        : activeScanCategory === "canvas"
+        ? "Canvas Strip / Piece"
+        : "Upper Strap / Piece";
 
     const newPiece = {
       piece_id: `manual_${Date.now()}`,
-      piece_name: newPieceName.trim() || "Upper Component",
-      component: "upper",
+      piece_name: newPieceName.trim() || defaultName,
+      component: targetComp,
       component_type: newPieceType,
       area_sqcm: areaSqcm,
       length_mm: lMm,
@@ -872,6 +886,7 @@ export default function PatternYieldModal({
       pieces_per_pair: pcsPerPair,
       cutting_direction: newPieceCutDir,
       measurement_unit: measurementUnit,
+      is_straight_measurement: newPieceShape === "straight",
       bbox_page: { x_mm: 30, y_mm: 30, w_mm: wMm, h_mm: lMm },
     };
 
@@ -905,16 +920,16 @@ export default function PatternYieldModal({
     if (laceMaterialLengthUnit === "inch") matLenM = matLenM * 0.0254;
     else if (laceMaterialLengthUnit === "yard") matLenM = matLenM * 0.9144;
 
-    const usableW = Math.max(50.0, matWMm - (2 * selvageMarginMm));
+    const usableW = Math.max(10.0, matWMm);
 
     let lanes, lacesPerMeter;
     if (stripCutOrientation === "across_width") {
-      const cutsPerMeter = Math.max(1, Math.floor(1000.0 / (cutW + 1.0)));
+      const cutsPerMeter = Math.max(1, Math.floor(1000.0 / cutW));
       const stripsPerCut = lengthMm >= (usableW * 0.95) ? 1 : Math.max(1, Math.floor(usableW / lengthMm));
       lacesPerMeter = parseFloat((cutsPerMeter * stripsPerCut).toFixed(2));
       lanes = cutsPerMeter;
     } else {
-      lanes = Math.max(1, Math.floor((usableW + 1.0) / (cutW + 1.0)));
+      lanes = Math.max(1, Math.floor(usableW / cutW));
       lacesPerMeter = lengthMm > 0 ? parseFloat(((lanes * 1000.0) / lengthMm).toFixed(2)) : 0.0;
     }
 
@@ -1092,21 +1107,6 @@ export default function PatternYieldModal({
                   {u}
                 </button>
               ))}
-              <span className="text-slate-500">|</span>
-              {["cm²", "sq in", "sq ft"].map((au) => (
-                <button
-                  key={au}
-                  type="button"
-                  onClick={() => setAreaUnit(au)}
-                  className={`px-1.5 py-0.5 text-[10px] transition ${
-                    areaUnit === au
-                      ? "bg-emerald-600 text-white font-bold"
-                      : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  {au}
-                </button>
-              ))}
             </div>
 
             {/* Re-use from Library Button */}
@@ -1165,7 +1165,12 @@ export default function PatternYieldModal({
             </button>
 
             <button
-              onClick={() => setActiveTab("nesting")}
+              onClick={() => {
+                setActiveTab("nesting");
+                if (patternPieces.length > 0 || standardStrips.length > 0) {
+                  handleRecalculateYield();
+                }
+              }}
               className={`px-4 py-3 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border-b-2 transition ${
                 activeTab === "nesting"
                   ? "border-[#C27842] text-[#C27842] bg-amber-50/50"
@@ -1198,16 +1203,12 @@ export default function PatternYieldModal({
           {yieldSpec && (
             <div className="hidden sm:flex items-center gap-4 text-xs font-mono">
               <div className="text-right">
-                <span className="text-slate-500 text-[10px] uppercase block">Total Net / Pr:</span>
-                <span className="font-bold text-slate-900">{toDisplayArea(totalNetPairAreaSqcm)} {areaUnit}</span>
+                <span className="text-slate-500 text-[10px] uppercase block">Yield / {yieldSpec.consumption_unit === "meter" ? "Meter" : "Sheet"}:</span>
+                <span className="font-bold text-emerald-700">{yieldSpec.yield_per_unit} prs/{yieldSpec.consumption_unit === "meter" ? "m" : "sht"}</span>
               </div>
               <div className="text-right">
-                <span className="text-slate-500 text-[10px] uppercase block">Upper Consumption:</span>
+                <span className="text-slate-500 text-[10px] uppercase block">Consumption / Pair:</span>
                 <span className="font-bold text-[#C27842]">{yieldSpec.consumption_per_pair} {yieldSpec.consumption_unit}/pr</span>
-              </div>
-              <div className="text-right">
-                <span className="text-slate-500 text-[10px] uppercase block">Cutting Direction:</span>
-                <span className="font-bold text-indigo-700 capitalize">{cuttingDirection.replace("_", "-")}</span>
               </div>
             </div>
           )}
@@ -1382,43 +1383,6 @@ export default function PatternYieldModal({
                 </div>
               </div>
 
-              {/* Guidance alerts from Tech Pack specifications */}
-              {hasLining && !patternPieces.some((p) => p.component === "lining") && (
-                <div className="bg-emerald-50 border border-emerald-300 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>
-                      Tech Pack specifies Lining: <strong>{liningName}</strong>. Please scan the separate lining pattern sheet to calculate dedicated lining consumption.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveScanCategory("lining")}
-                    className="bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold uppercase px-2.5 py-1"
-                  >
-                    Scan Lining Pattern
-                  </button>
-                </div>
-              )}
-
-              {hasCanvas && !patternPieces.some((p) => p.component === "canvas_backing" || p.component === "canvas") && (
-                <div className="bg-amber-50 border border-amber-300 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>
-                      Tech Pack specifies Canvas: <strong>{canvasName}</strong>. Please scan the separate canvas reinforcement pattern sheet.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveScanCategory("canvas")}
-                    className="bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold uppercase px-2.5 py-1"
-                  >
-                    Scan Canvas Pattern
-                  </button>
-                </div>
-              )}
-
               {mappedSaveSuccess && (
                 <div className="bg-emerald-100 border-2 border-emerald-500 text-emerald-900 p-3 text-xs font-bold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1465,7 +1429,7 @@ export default function PatternYieldModal({
                     </p>
                   </div>
 
-                  <div className="pt-1 flex items-center justify-center gap-3">
+                  <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
                       disabled={scanning}
@@ -1473,7 +1437,15 @@ export default function PatternYieldModal({
                       className="bg-[#C27842] hover:bg-[#A65D24] text-white font-bold uppercase text-xs py-2 px-4 border-2 border-[#C27842] shadow-ind flex items-center gap-2 disabled:opacity-50"
                     >
                       <Scan className="w-4 h-4" />
-                      <span>{scanUrl ? "Upload New Scan" : "Scan A4 Patterns"}</span>
+                      <span>
+                        {scanUrl
+                          ? "Upload New Scan"
+                          : activeScanCategory === "lining"
+                          ? "Scan Lining Pattern"
+                          : activeScanCategory === "canvas"
+                          ? "Scan Canvas Pattern"
+                          : "Scan Upper Pattern"}
+                      </span>
                     </button>
 
                     <button
@@ -1482,9 +1454,12 @@ export default function PatternYieldModal({
                       className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold uppercase text-xs py-2 px-4 border-2 border-slate-300 shadow-ind flex items-center gap-2"
                     >
                       <Plus className="w-4 h-4 text-emerald-600" />
-                      <span>Add Unscanned Component</span>
+                      <span>Add by Measurements</span>
                     </button>
                   </div>
+                  <p className="text-[11px] text-slate-400">
+                    For simple straight straps (Upper, Lining, or Canvas), use <strong>Add by Measurements</strong> to calculate yield without scanning a pattern.
+                  </p>
                 </div>
 
                 {uploadError && (
@@ -1595,8 +1570,8 @@ export default function PatternYieldModal({
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 pt-1">
-                      <span>Pattern Pieces Area:</span>
-                      <span className="font-bold text-slate-900">{toDisplayArea(totalPiecesAreaSqcm)} {areaUnit} / pair</span>
+                      <span>Pieces Defined:</span>
+                      <span className="font-bold text-slate-900">{patternPieces.length} ({patternPieces.reduce((s, p) => s + (parseInt(p.pieces_per_pair) || 2), 0)} pcs / pair)</span>
                     </div>
                   </div>
 
@@ -1682,7 +1657,7 @@ export default function PatternYieldModal({
                                     <span>·</span>
                                     <span>W: <strong className="text-slate-900">{toDisplayLength(p.width_mm)} {measurementUnit}</strong></span>
                                     <span>·</span>
-                                    <span>Area: <strong className="text-[#C27842]">{toDisplayArea(p.area_sqcm)} {areaUnit}</strong></span>
+                                    <span><strong className="text-[#C27842]">{p.pieces_per_pair || 2} pcs/pair</strong></span>
                                   </div>
 
                                   {/* Tech Pack Material Assignment */}
@@ -2115,17 +2090,17 @@ export default function PatternYieldModal({
                     if (laceMaterialLengthUnit === "inch") mLenM *= 0.0254;
                     else if (laceMaterialLengthUnit === "yard") mLenM *= 0.9144;
 
-                    const usableW = Math.max(50.0, mWMm - (2 * selvageMarginMm));
+                    const usableW = Math.max(10.0, mWMm);
                     let lanes, lacesPerM, pairsPerM;
 
                     if (stripCutOrientation === "across_width") {
-                      const cutsPerM = Math.max(1, Math.floor(1000.0 / (cW + 1.0)));
+                      const cutsPerM = Math.max(1, Math.floor(1000.0 / cW));
                       const stripsPerCut = lMm >= (usableW * 0.95) ? 1 : Math.max(1, Math.floor(usableW / lMm));
                       lacesPerM = (cutsPerM * stripsPerCut).toFixed(1);
                       pairsPerM = pcs > 0 ? (parseFloat(lacesPerM) / pcs).toFixed(1) : 0;
                       lanes = cutsPerM;
                     } else {
-                      lanes = Math.max(1, Math.floor((usableW + 1.0) / (cW + 1.0)));
+                      lanes = Math.max(1, Math.floor(usableW / cW));
                       lacesPerM = lMm > 0 ? ((lanes * 1000.0) / lMm).toFixed(1) : 0;
                       pairsPerM = pcs > 0 ? (parseFloat(lacesPerM) / pcs).toFixed(1) : 0;
                     }
@@ -2904,7 +2879,7 @@ export default function PatternYieldModal({
                             <span className="text-slate-500">
                               · Material: <strong>{activeComponent.material_name}</strong>
                               {activeComponent.pieces_per_pair ? ` · ${activeComponent.pieces_per_pair} pcs/pr` : ""}
-                              {activeComponent.area_sqcm ? ` · ${toDisplayArea(activeComponent.area_sqcm)} ${areaUnit}` : ""}
+                              {(activeComponent.yield_per_unit || yieldSpec?.yield_per_unit) ? ` · Yield: ${activeComponent.yield_per_unit || yieldSpec?.yield_per_unit} prs/m` : ""}
                             </span>
                           </div>
                           <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[10px]">
@@ -3603,7 +3578,12 @@ export default function PatternYieldModal({
               <div className="border-t border-slate-200 pt-4 flex items-center justify-between">
                 <button
                   type="button"
-                  onClick={() => setActiveTab("nesting")}
+                  onClick={() => {
+                setActiveTab("nesting");
+                if (patternPieces.length > 0 || standardStrips.length > 0) {
+                  handleRecalculateYield();
+                }
+              }}
                   className="text-xs font-bold uppercase tracking-wider text-slate-600 hover:text-slate-900 hover:underline"
                 >
                   Back to Nesting Canvas
@@ -3687,17 +3667,42 @@ export default function PatternYieldModal({
             </div>
 
             <div className="p-4 space-y-3.5 text-xs">
+              <div className="px-2.5 py-1.5 bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700">
+                Target Layer:{" "}
+                <span className="text-[#C27842] uppercase">
+                  {activeScanCategory === "lining"
+                    ? "Lining Pattern"
+                    : activeScanCategory === "canvas"
+                    ? "Canvas & Reinforcement"
+                    : "Upper Pattern"}
+                </span>
+              </div>
+
               <div>
                 <label className="font-bold uppercase tracking-wider text-[10px] text-slate-500 block mb-1">
-                  Component Name
+                  Component / Strap Name
                 </label>
                 <input
                   type="text"
                   value={newPieceName}
                   onChange={(e) => setNewPieceName(e.target.value)}
-                  placeholder="e.g. Quarter Lateral, Back Counter"
+                  placeholder="e.g. Main Straight Strap, Lining Strip, Canvas Backing"
                   className="w-full font-mono text-xs p-2 border-2 border-slate-300 focus:border-slate-900 focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <label className="font-bold uppercase tracking-wider text-[10px] text-slate-500 block mb-1">
+                  Cut Shape (Yield Formula)
+                </label>
+                <select
+                  value={newPieceShape}
+                  onChange={(e) => setNewPieceShape(e.target.value)}
+                  className="w-full font-mono text-xs p-1.5 border border-slate-300 bg-white"
+                >
+                  <option value="straight">Straight Strap / Strip (100% Length × Width)</option>
+                  <option value="curved">Curved / Contoured Piece (85% Bounding Area)</option>
+                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

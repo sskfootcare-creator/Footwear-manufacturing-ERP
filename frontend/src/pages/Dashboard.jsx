@@ -6,7 +6,21 @@ import { useAuth } from "../lib/auth";
 import {
   AlertTriangle, Clock, ArrowRight, Wrench,
   Factory, ShoppingBag, BarChart3, Calendar,
+  ClipboardList, Warehouse, HardHat, IndianRupee,
+  Truck, FileText, Landmark, Settings as SettingsIcon, CheckCircle2,
 } from "lucide-react";
+
+const MODULE_CARDS = [
+  { module: "daily_tasks", title: "Daily Tasks & Shopping Lists", desc: "View assigned tasks, approvals, messages, and shopping lists", to: "/daily-tasks", icon: ClipboardList, color: "text-[#C27842] bg-[#C27842]/10" },
+  { module: "production", title: "Production Board", desc: "Track cutting, stitching, lasting, finishing & job cards", to: "/production", icon: Factory, color: "text-blue-600 bg-blue-50" },
+  { module: "inventory", title: "Raw Material & Components", desc: "Check stock levels, receipts, issues & component inventory", to: "/inventory", icon: Warehouse, color: "text-emerald-600 bg-emerald-50" },
+  { module: "workers", title: "Workers & Payroll", desc: "Manage karigars, attendance, piece-rates & weekly payroll", to: "/workers", icon: HardHat, color: "text-amber-600 bg-amber-50" },
+  { module: "orders_sales", title: "B2B Orders & Invoices", desc: "Manage Purchase Orders, clients, costing & sales invoices", to: "/pos", icon: FileText, color: "text-indigo-600 bg-indigo-50" },
+  { module: "procurement", title: "Vendors & Procurement", desc: "Vendor directory, Vendor POs & material receiving", to: "/vendors", icon: Truck, color: "text-teal-600 bg-teal-50" },
+  { module: "online", title: "Online Orders & Warehouse", desc: "Marketplace orders, SKU mapping, picklists & warehouse", to: "/online-orders", icon: ShoppingBag, color: "text-purple-600 bg-purple-50" },
+  { module: "reports", title: "Expenses, Banking & Reports", desc: "Expenses & P&L, Bank Reconciliation & business reports", to: "/expenses", icon: Landmark, color: "text-rose-600 bg-rose-50" },
+  { module: "settings_admin", title: "Settings & Administration", desc: "Configure ERP settings and system preferences", to: "/settings", icon: SettingsIcon, color: "text-slate-700 bg-slate-100" },
+];
 
 const STAGE_COLORS = {
   procurement: "#64748B", cutting: "#2563EB", folding: "#0284C7",
@@ -28,6 +42,15 @@ export default function Dashboard() {
   const [overdueInvoices, setOverdueInvoices] = useState([]);
   const [unmatchedStyles, setUnmatchedStyles] = useState([]);
   const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const userModules = useMemo(() => (Array.isArray(user?.modules) ? user.modules : []), [user]);
+  const hasMod = (m) => isAdmin || userModules.includes(m);
+  const canAccessFinance =
+    isAdmin ||
+    ["ca", "accountant"].includes((user?.role || "").toLowerCase()) ||
+    userModules.includes("reports") ||
+    userModules.includes("settings_admin");
+  const [taskSummary, setTaskSummary] = useState(null);
 
   const workspace = localStorage.getItem("workspace") || "management";
   const [dashTab, setDashTab] = useState(workspace === "management" ? "consolidated" : workspace);
@@ -38,12 +61,15 @@ export default function Dashboard() {
   }, [workspace]);
 
   const loadStats = () => {
+    if (!isAdmin && !userModules.includes("settings_admin")) {
+      setStatsLoading(false);
+      return;
+    }
     setStatsLoading(true);
     setStatsError(null);
     http.get("/dashboard/stats")
       .then((r) => { setStats(r.data); setStatsLoading(false); })
       .catch((err) => {
-        // If axios interceptor already retried (token refresh) and still failed, surface the error
         const status = err?.response?.status;
         if (status === 401) {
           setStatsError("Session expired. Please refresh the page or sign in again.");
@@ -55,11 +81,25 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    loadStats();
-    http.get("/dashboard/overdue").then((r) => setOverdue(r.data || [])).catch(() => {});
-    http.get("/invoices/overdue").then((r) => setOverdueInvoices(r.data || [])).catch(() => {});
-    http.get("/production/unmatched-styles").then((r) => setUnmatchedStyles(r.data || [])).catch(() => {});
-  }, []);
+    if (!user) return;
+    if (isAdmin || userModules.includes("settings_admin")) {
+      loadStats();
+      http.get("/dashboard/overdue").then((r) => setOverdue(r.data || [])).catch(() => {});
+    } else {
+      setStatsLoading(false);
+    }
+    if (isAdmin || userModules.includes("orders_sales")) {
+      http.get("/invoices/overdue").then((r) => setOverdueInvoices(r.data || [])).catch(() => {});
+    }
+    if (isAdmin || userModules.includes("production")) {
+      http.get("/production/unmatched-styles").then((r) => setUnmatchedStyles(r.data || [])).catch(() => {});
+    }
+    if (isAdmin || userModules.includes("daily_tasks")) {
+      http.get("/daily-tasks", { params: { view: "today" } })
+        .then((r) => setTaskSummary(r.data?.summary || null))
+        .catch(() => {});
+    }
+  }, [user, isAdmin, userModules]);
 
   const seedDemo = async () => {
     try { await http.post("/seed/demo"); window.location.reload(); } catch {}
@@ -94,6 +134,91 @@ export default function Dashboard() {
       </button>
     </div>
   );
+
+  if (!isAdmin && !userModules.includes("settings_admin")) {
+    const allowedCards = MODULE_CARDS.filter((c) => userModules.includes(c.module));
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title={`Welcome, ${user?.name || user?.email || "Team Member"}`}
+          subtitle={`Role: ${(user?.role || "staff").replace(/_/g, " ").toUpperCase()} — Active Modules`}
+          testId="dashboard-header"
+        />
+
+        {/* Module-Scoped Live KPIs */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {hasMod("daily_tasks") && taskSummary && (
+            <Link to="/daily-tasks" className="bg-white border border-slate-200 rounded-xl p-4 hover:border-[#C27842] transition block">
+              <div className="text-xs text-slate-500 font-medium">Today&apos;s Tasks</div>
+              <div className="text-2xl font-black text-[#0F172A] mt-1">{taskSummary.completion_pct || 0}%</div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {taskSummary.done_today || 0}/{taskSummary.total_today || 0} done • {taskSummary.pending_approval_count || 0} pending approval
+              </div>
+            </Link>
+          )}
+          {canAccessFinance && hasMod("orders_sales") && (
+            <Link to="/invoices" className="bg-white border border-slate-200 rounded-xl p-4 hover:border-[#C27842] transition block">
+              <div className="text-xs text-slate-500 font-medium">Overdue Invoices</div>
+              <div className="text-2xl font-black text-rose-600 mt-1">{overdueInvoices.length}</div>
+              <div className="text-[11px] text-slate-500 mt-1">B2B Sales &amp; Receivables</div>
+            </Link>
+          )}
+          {hasMod("production") && (
+            <Link to="/production" className="bg-white border border-slate-200 rounded-xl p-4 hover:border-[#C27842] transition block">
+              <div className="text-xs text-slate-500 font-medium">Unmatched Styles</div>
+              <div className="text-2xl font-black text-amber-600 mt-1">{unmatchedStyles.length}</div>
+              <div className="text-[11px] text-slate-500 mt-1">Production &amp; Style Master</div>
+            </Link>
+          )}
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500 font-medium">Granted Modules</div>
+            <div className="text-2xl font-black text-emerald-600 mt-1">{userModules.length}</div>
+            <div className="text-[11px] text-slate-500 mt-1">Scoped by Modular Permissions Matrix</div>
+          </div>
+        </div>
+
+        {/* Permitted Module Quick-Launch Grid */}
+        {allowedCards.length === 0 ? (
+          <Card className="p-8 text-center">
+            <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <div className="text-sm font-bold text-slate-800">No Modules Assigned</div>
+            <p className="text-xs text-slate-500 mt-1">
+              Ask your Administrator to grant modules to your account in the Users Modular Permissions Matrix.
+            </p>
+          </Card>
+        ) : (
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+              Your Authorized Modules
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {allowedCards.map((c) => {
+                const Icon = c.icon;
+                return (
+                  <Link
+                    key={c.module}
+                    to={c.to}
+                    className="bg-white border border-slate-200 rounded-xl p-4 hover:border-[#C27842] hover:shadow-sm transition flex items-start gap-3.5"
+                  >
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${c.color}`}>
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-[#0F172A] flex items-center justify-between">
+                        <span>{c.title}</span>
+                        <ArrowRight className="w-4 h-4 text-slate-400" />
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1">{c.desc}</p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const maxStage = Math.max(...Object.values(currentStageCounts), 1);
 

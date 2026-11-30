@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { http, friendlyAxiosError } from "./api";
 
 const AuthContext = createContext(null);
@@ -6,9 +6,11 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null); // null = loading, false = anon, object = logged in
   const [error, setError] = useState("");
+  const lastRefreshRef = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
+      lastRefreshRef.current = Date.now();
       const { data } = await http.get("/auth/me");
       setUser(data);
     } catch {
@@ -18,6 +20,18 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     refresh();
+    const onFocusOrVisible = () => {
+      if (document.visibilityState && document.visibilityState !== "visible") return;
+      if (Date.now() - lastRefreshRef.current > 30000) {
+        refresh();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
   }, [refresh]);
 
   const login = async (email, password) => {

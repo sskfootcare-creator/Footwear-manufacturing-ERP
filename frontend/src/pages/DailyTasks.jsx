@@ -55,6 +55,10 @@ const NON_COMPLETION_REASONS = [
 
 export default function DailyTasks() {
   const { user } = useAuth();
+  const canAccessFinance =
+    user?.role === "admin" ||
+    ["ca", "accountant"].includes((user?.role || "").toLowerCase()) ||
+    (Array.isArray(user?.modules) && (user.modules.includes("reports") || user.modules.includes("settings_admin")));
   const [loading, setLoading] = useState(true);
   const [tasks, setTasks] = useState([]);
   const [lists, setLists] = useState([]);
@@ -125,6 +129,7 @@ export default function DailyTasks() {
     expense_category: "Raw Materials",
     actual_amount: "",
     shop_note: "",
+    bank_account_id: "",
   });
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [settleForm, setSettleForm] = useState({
@@ -428,6 +433,7 @@ export default function DailyTasks() {
         estimated_amount: Number(newItemForm.actual_amount || 0),
         actual_amount: Number(newItemForm.actual_amount || 0),
         shop_note: newItemForm.shop_note.trim(),
+        bank_account_id: newItemForm.bank_account_id || null,
       });
       setNewItemForm((f) => ({ ...f, text: "", qty: "", actual_amount: "", shop_note: "" }));
       await fetchAll();
@@ -719,23 +725,25 @@ export default function DailyTasks() {
                   Assign ERP Expense Categories to each item, check off as bought, then Transfer or Withdraw the summed total from a listed bank account.
                 </p>
               </div>
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <div className="text-[11px] text-slate-500">Bought &amp; Unsettled Total</div>
-                  <div className="text-lg font-extrabold text-[#0F172A]">{inr(unsettledTotal)}</div>
+              {canAccessFinance && (
+                <div className="flex items-center gap-4">
+                  <div className="text-right">
+                    <div className="text-[11px] text-slate-500">Bought &amp; Unsettled Total</div>
+                    <div className="text-lg font-extrabold text-[#0F172A]">{inr(unsettledTotal)}</div>
+                  </div>
+                  <button
+                    disabled={unsettledTotal <= 0}
+                    onClick={() => {
+                      setSettleForm((f) => ({ ...f, payee: activeList.title }));
+                      setShowSettleModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold shadow-sm"
+                  >
+                    <Landmark className="w-4 h-4" />
+                    Settle Total → Bank Sync
+                  </button>
                 </div>
-                <button
-                  disabled={unsettledTotal <= 0}
-                  onClick={() => {
-                    setSettleForm((f) => ({ ...f, payee: activeList.title }));
-                    setShowSettleModal(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold shadow-sm"
-                >
-                  <Landmark className="w-4 h-4" />
-                  Settle Total → Bank Sync
-                </button>
-              </div>
+              )}
             </div>
 
             {/* Add Item Form */}
@@ -814,7 +822,7 @@ export default function DailyTasks() {
                         </span>
                         {item.settled && (
                           <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
-                            ✓ Synced ({item.settlement_mode === "cash_withdrawal" ? "Cash Withdrawal" : "Bank Transfer"})
+                            ✓ Paid from {item.bank_account_name || "Bank"} ({item.settlement_mode === "cash_withdrawal" ? "Cash Withdrawal" : "Bank Transfer"})
                           </span>
                         )}
                       </div>
@@ -838,8 +846,8 @@ export default function DailyTasks() {
               ))}
             </div>
 
-            {/* Past Settlements History */}
-            {(activeList.settlements || []).length > 0 && (
+            {/* Past Settlements History (Financial users only) */}
+            {canAccessFinance && (activeList.settlements || []).length > 0 && (
               <div className="pt-3 border-t border-slate-200 space-y-2">
                 <div className="text-xs font-bold text-slate-600">Settlement History</div>
                 {(activeList.settlements || []).map((s) => (
