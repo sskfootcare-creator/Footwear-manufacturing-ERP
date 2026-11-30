@@ -302,12 +302,77 @@ export default function PatternYieldModal({
   // Background scanner mode (Dark bed with contrast pattern vs Light bed)
   const [backgroundMode, setBackgroundMode] = useState("dark");
 
-  // Standard factory presets (Insole, Socks covering)
+  // Standard factory presets (Insole, Socks covering, EVA) synced with Tech Pack & Material Master
   const [factoryPresets, setFactoryPresets] = useState(
     sample?.yield_spec?.standard_presets?.length > 0
       ? sample.yield_spec.standard_presets
       : FACTORY_PRESETS_DEFAULT
   );
+
+  useEffect(() => {
+    const ins = sample?.insole_spec || {};
+    const upp = sample?.upper_spec || {};
+    const socksIsMatching = ins.socks_covering_type === "matching";
+
+    const techPackMap = {
+      standard_insole: {
+        matId: ins.base_board_material_id || "",
+        matName: ins.base_board_material_name || (ins.base_board === "cellulose_board" ? "Cellulose Insole Board" : ""),
+      },
+      standard_bottom_covering: {
+        matId: socksIsMatching ? (upp.primary_material_id || "") : (ins.socks_material_id || ""),
+        matName: socksIsMatching ? (upp.primary_material_name || "") : (ins.socks_material_name || ""),
+      },
+      standard_eva_cushion: {
+        matId: ins.cushioning_material_id || "",
+        matName: ins.cushioning_material_name || "",
+      },
+    };
+
+    setFactoryPresets((prev) =>
+      prev.map((preset) => {
+        const tp = techPackMap[preset.component];
+        if (!tp) return preset;
+        const foundMat =
+          materialsList.find((m) => tp.matId && (m.id === tp.matId || m._id === tp.matId)) ||
+          materialsList.find((m) => tp.matName && m.name?.toLowerCase() === tp.matName.toLowerCase());
+
+        const resolvedName = foundMat?.name || tp.matName || preset.material_name || "";
+        let resolvedSpec = preset.sheet_spec;
+        let resolvedType = preset.material_type;
+        let resolvedYieldUnit = preset.yield_unit;
+        let resolvedConsUnit = preset.consumption_unit;
+
+        if (foundMat) {
+          const u = foundMat.dimension_unit || "inch";
+          if (foundMat.material_form === "sheet" && (foundMat.sheet_width || foundMat.sheet_height)) {
+            const w = foundMat.sheet_width || 40;
+            const h = foundMat.sheet_height || 60;
+            resolvedSpec = `${w} × ${h} ${u} Sheet`;
+            resolvedType = "sheet";
+            resolvedYieldUnit = "pairs / sheet";
+            resolvedConsUnit = "sheet";
+          } else if (foundMat.roll_width) {
+            const lenPart = foundMat.roll_length ? ` × ${foundMat.roll_length}m` : " Roll";
+            resolvedSpec = `${foundMat.roll_width} ${u}${lenPart}`;
+            resolvedType = "roll";
+            resolvedYieldUnit = "pairs / meter";
+            resolvedConsUnit = "meter";
+          }
+        }
+
+        return {
+          ...preset,
+          material_id: foundMat?.id || foundMat?._id || tp.matId || preset.material_id || null,
+          material_name: resolvedName,
+          sheet_spec: preset.active ? resolvedSpec : (preset.sheet_spec || resolvedSpec),
+          material_type: resolvedType,
+          yield_unit: resolvedYieldUnit,
+          consumption_unit: resolvedConsUnit,
+        };
+      })
+    );
+  }, [sample, materialsList]);
 
   // Pattern library re-use & save states
   const [showLibraryModal, setShowLibraryModal] = useState(false);
@@ -994,9 +1059,12 @@ export default function PatternYieldModal({
     setStandardStrips((prev) => prev.filter((s) => s.strip_id !== stripId));
   };
 
+  const [savingPresets, setSavingPresets] = useState(false);
+  const [presetsSavedMsg, setPresetsSavedMsg] = useState("");
+
   // Recalculate 2D Nesting & Yield Simulation
-  const handleRecalculateYield = async () => {
-    if (patternPieces.length === 0 && standardStrips.length === 0) {
+  const handleRecalculateYield = async (allowEmpty = false) => {
+    if (!allowEmpty && patternPieces.length === 0 && standardStrips.length === 0) {
       alert("No pattern pieces or standard lace components found. Please upload a scan or add components.");
       return;
     }
@@ -1019,7 +1087,7 @@ export default function PatternYieldModal({
         measurement_unit: measurementUnit,
         pieces: patternPieces,
         standard_strips: standardStrips,
-        standard_presets: factoryPresets.filter((p) => p.active),
+        standard_presets: factoryPresets,
         upper_spec: sample?.upper_spec,
         lining_material_id: sample?.upper_spec?.lining_material_id,
         lining_material_name: sample?.upper_spec?.lining_material_name,
@@ -1187,7 +1255,12 @@ export default function PatternYieldModal({
             </button>
 
             <button
-              onClick={() => setActiveTab("bom")}
+              onClick={() => {
+                setActiveTab("bom");
+                if (patternPieces.length > 0 || standardStrips.length > 0) {
+                  handleRecalculateYield();
+                }
+              }}
               className={`px-4 py-3 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border-b-2 transition ${
                 activeTab === "bom"
                   ? "border-[#C27842] text-[#C27842] bg-amber-50/50"
@@ -2247,9 +2320,29 @@ export default function PatternYieldModal({
                     </div>
                   </div>
 
-                  <span className="text-[10px] font-mono px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">
-                    Factory Locked Presets
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {presetsSavedMsg && (
+                      <span className="text-[11px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5">
+                        {presetsSavedMsg}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingPresets || calculating}
+                      onClick={async () => {
+                        setSavingPresets(true);
+                        setPresetsSavedMsg("");
+                        await handleRecalculateYield(true);
+                        setSavingPresets(false);
+                        setPresetsSavedMsg("✓ Insole & Bottom Covering Saved");
+                        setTimeout(() => setPresetsSavedMsg(""), 3500);
+                      }}
+                      className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-bold uppercase px-3 py-1.5 flex items-center gap-1.5 shadow-xs"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingPresets ? "Saving..." : "Save Insole & Bottom Covering"}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
@@ -2259,45 +2352,124 @@ export default function PatternYieldModal({
                       className={`p-3.5 border-2 transition ${
                         preset.active
                           ? "border-emerald-600 bg-emerald-50/40 shadow-sm"
-                          : "border-slate-200 bg-slate-50/50 opacity-75"
+                          : "border-amber-400 bg-amber-50/30 shadow-sm"
                       }`}
                     >
-                      <div className="flex items-start justify-between">
-                        <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
                           <span className="font-bold text-xs text-slate-900 block">{preset.name}</span>
-                          <span className="text-[10px] text-slate-500 font-mono block mt-0.5">{preset.sheet_spec}</span>
+                          {preset.material_name && (
+                            <span className="inline-block mt-0.5 px-1.5 py-0.5 bg-blue-50 border border-blue-200 text-blue-900 text-[10px] font-mono font-bold truncate max-w-full">
+                              Tech Pack: {preset.material_name}
+                            </span>
+                          )}
+                          {preset.active ? (
+                            <span className="text-[10px] text-slate-500 font-mono block mt-0.5">{preset.sheet_spec}</span>
+                          ) : (
+                            <input
+                              type="text"
+                              value={preset.sheet_spec || ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFactoryPresets((prev) =>
+                                  prev.map((p, i) => (i === idx ? { ...p, sheet_spec: val } : p))
+                                );
+                              }}
+                              placeholder="Sheet / Roll Spec"
+                              className="mt-1 w-full text-[11px] font-mono px-2 py-1 border border-amber-300 bg-white focus:outline-none focus:border-slate-900"
+                            />
+                          )}
                         </div>
-                        <input
-                          type="checkbox"
-                          checked={preset.active}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setFactoryPresets((prev) =>
-                              prev.map((p, i) => (i === idx ? { ...p, active: checked } : p))
-                            );
-                          }}
-                          className="h-4 w-4 accent-emerald-600 cursor-pointer"
-                        />
-                      </div>
-
-                      <div className="mt-3 pt-2 border-t border-slate-200 flex items-center justify-between text-xs font-mono">
-                        <div>
-                          <span className="text-[10px] uppercase text-slate-500 block">Factory Yield:</span>
-                          <span className="font-black text-emerald-800 text-sm">
-                            {preset.standard_yield} {preset.yield_unit}
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={preset.active}
+                            title={preset.active ? "Uncheck to edit custom yield" : "Check to lock factory preset"}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setFactoryPresets((prev) =>
+                                prev.map((p, i) => (i === idx ? { ...p, active: checked } : p))
+                              );
+                            }}
+                            className="h-4 w-4 accent-emerald-600 cursor-pointer"
+                          />
+                          <span
+                            className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                              preset.active
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {preset.active ? "LOCKED" : "EDITABLE"}
                           </span>
                         </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] uppercase text-slate-500 block">Consumption:</span>
-                          <span className="font-bold text-slate-900">
-                            {preset.standard_consumption} {preset.consumption_unit}/pr
-                          </span>
-                        </div>
                       </div>
+
+                      {preset.active ? (
+                        <div className="mt-3 pt-2 border-t border-slate-200 flex items-center justify-between text-xs font-mono">
+                          <div>
+                            <span className="text-[10px] uppercase text-slate-500 block">Factory Yield:</span>
+                            <span className="font-black text-emerald-800 text-sm">
+                              {preset.standard_yield} {preset.yield_unit}
+                            </span>
+                          </div>
+
+                          <div className="text-right">
+                            <span className="text-[10px] uppercase text-slate-500 block">Consumption:</span>
+                            <span className="font-bold text-slate-900">
+                              {preset.standard_consumption} {preset.consumption_unit}/pr
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-3 pt-2 border-t border-amber-200 grid grid-cols-2 gap-2 text-xs font-mono">
+                          <div>
+                            <label className="text-[10px] uppercase text-slate-600 block mb-0.5">
+                              Yield ({preset.yield_unit})
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={preset.standard_yield ?? ""}
+                              onChange={(e) => {
+                                const y = parseFloat(e.target.value) || 0;
+                                const c = y > 0 ? parseFloat((1.0 / y).toFixed(4)) : 0;
+                                setFactoryPresets((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, standard_yield: y, standard_consumption: c } : p
+                                  )
+                                );
+                              }}
+                              className="w-full px-2 py-1 border border-amber-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase text-slate-600 block mb-0.5">
+                              Cons. ({preset.consumption_unit}/pr)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.0001"
+                              min="0"
+                              value={preset.standard_consumption ?? ""}
+                              onChange={(e) => {
+                                const c = parseFloat(e.target.value) || 0;
+                                const y = c > 0 ? parseFloat((1.0 / c).toFixed(2)) : 0;
+                                setFactoryPresets((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, standard_consumption: c, standard_yield: y } : p
+                                  )
+                                );
+                              }}
+                              className="w-full px-2 py-1 border border-amber-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-slate-900"
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       <p className="text-[10px] text-slate-500 italic mt-2 border-t border-dashed border-slate-200 pt-1">
-                        {preset.note}
+                        {preset.active ? preset.note : "Custom preset unlocked — edit yield or consumption above."}
                       </p>
                     </div>
                   ))}
@@ -3018,7 +3190,12 @@ export default function PatternYieldModal({
 
                       <button
                         type="button"
-                        onClick={() => setActiveTab("bom")}
+                        onClick={() => {
+                setActiveTab("bom");
+                if (patternPieces.length > 0 || standardStrips.length > 0) {
+                  handleRecalculateYield();
+                }
+              }}
                         className="bg-[#C27842] hover:bg-[#A65D24] text-white font-bold uppercase text-xs py-1.5 px-3 border border-[#C27842] flex items-center gap-1.5"
                       >
                         <span>Proceed to BOM</span>
@@ -3419,31 +3596,45 @@ export default function PatternYieldModal({
                       </div>
                     )}
 
-                    {/* Standard Insole Board */}
-                    <div className="bg-white border-2 border-slate-900 p-4 space-y-2 shadow-ind">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                        <span className="font-bold text-xs text-slate-900">3. Standard Die-Cut Insole Board</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 bg-emerald-100 text-emerald-900 font-bold">Locked Factory Preset</span>
+                    {/* Dynamic Insole, Bottom Covering & EVA Presets */}
+                    {factoryPresets.map((preset, idx) => (
+                      <div key={preset.component || idx} className="bg-white border-2 border-slate-900 p-4 space-y-2 shadow-ind">
+                        <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                          <span className="font-bold text-xs text-slate-900">
+                            {idx + 3}. {preset.name}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono px-1.5 py-0.5 font-bold ${
+                              preset.active
+                                ? "bg-emerald-100 text-emerald-900"
+                                : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {preset.active ? "Locked Factory Preset" : "Custom Edited"}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono space-y-1 text-slate-700">
+                          <p>
+                            Material:{" "}
+                            <strong>
+                              {preset.material_name || preset.name} ({preset.sheet_spec})
+                            </strong>
+                          </p>
+                          <p>
+                            Yield:{" "}
+                            <strong className="text-emerald-700">
+                              {preset.standard_yield} {preset.yield_unit}
+                            </strong>
+                          </p>
+                          <p>
+                            Consumption:{" "}
+                            <strong>
+                              {preset.standard_consumption} {preset.consumption_unit} / pair
+                            </strong>
+                          </p>
+                        </div>
                       </div>
-                      <div className="text-xs font-mono space-y-1 text-slate-700">
-                        <p>Material: <strong>Cellulose Insole Board (40'' × 60'')</strong></p>
-                        <p>Standard Yield: <strong className="text-emerald-700">26.0 pairs / sheet</strong></p>
-                        <p>Standard Consumption: <strong>0.0385 sheet / pair</strong></p>
-                      </div>
-                    </div>
-
-                    {/* Socks / Bottom Covering */}
-                    <div className="bg-white border-2 border-slate-900 p-4 space-y-2 shadow-ind">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                        <span className="font-bold text-xs text-slate-900">4. Socks / Bottom Covering Material</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 bg-purple-100 text-purple-900 font-bold">Locked Factory Preset</span>
-                      </div>
-                      <div className="text-xs font-mono space-y-1 text-slate-700">
-                        <p>Material: <strong>Socks Covering (54'' Roll)</strong></p>
-                        <p>Standard Yield: <strong className="text-purple-700">8.0 pairs / meter</strong></p>
-                        <p>Standard Consumption: <strong>0.125 meter / pair</strong></p>
-                      </div>
-                    </div>
+                    ))}
                   </div>
 
                   {/* RIGHT AREA: Average & Total Material Consumption Scorecard (4 Cols) */}
@@ -3513,17 +3704,20 @@ export default function PatternYieldModal({
                           </div>
                         )}
 
-                        {/* Insole & Socks Presets */}
-                        <div className="bg-white p-2.5 border border-slate-300 space-y-1 shadow-2xs">
-                          <span className="text-[10px] font-bold uppercase text-purple-700 block">Bottom & Insole</span>
-                          <div className="flex justify-between items-baseline">
-                            <span className="text-slate-600">Cellulose Board:</span>
-                            <span className="font-bold text-slate-800">0.0385 sht / pr</span>
-                          </div>
-                          <div className="flex justify-between items-baseline">
-                            <span className="text-slate-600">Socks Covering:</span>
-                            <span className="font-bold text-slate-800">0.125 m / pr</span>
-                          </div>
+                        {/* Insole, Cellulose Board & EVA Presets (Live from factoryPresets / Tech Pack) */}
+                        <div className="bg-white p-2.5 border border-slate-300 space-y-1.5 shadow-2xs">
+                          <span className="text-[10px] font-bold uppercase text-purple-700 block">Bottom &amp; Insole</span>
+                          {factoryPresets.map((preset) => (
+                            <div key={preset.component} className="flex justify-between items-baseline gap-2">
+                              <span className="text-slate-600 truncate" title={preset.material_name || preset.name}>
+                                {preset.material_name || preset.name}:
+                              </span>
+                              <span className="font-bold text-slate-800 shrink-0">
+                                {preset.standard_consumption} {preset.consumption_unit === "sheet" ? "sht" : "m"} / pr
+                                <span className="text-[10px] text-emerald-700 ml-1">({preset.standard_yield} {preset.yield_unit})</span>
+                              </span>
+                            </div>
+                          ))}
                         </div>
 
                         {/* Total Shoe Roll Consumption */}
@@ -3538,12 +3732,6 @@ export default function PatternYieldModal({
                             <span>Avg Cutting Efficiency:</span>
                             <span className="font-bold text-emerald-400">
                               {yieldSpec?.bom_summary?.overall_avg_efficiency_pct || yieldSpec?.utilization_pct || 92.2}%
-                            </span>
-                          </div>
-                          <div className="flex justify-between items-baseline text-[11px] text-slate-300">
-                            <span>Total Net Area / Pair:</span>
-                            <span className="font-bold text-white">
-                              {toDisplayArea(totalNetPairAreaSqcm)} {areaUnit}
                             </span>
                           </div>
                         </div>

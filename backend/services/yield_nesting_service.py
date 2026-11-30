@@ -455,8 +455,9 @@ def simulate_nesting(
             "pieces_count": len(lining_pieces),
             "net_area_sqcm_per_pair": round(sum((p.get("area_sqcm") or 0.0) * (p.get("pieces_per_pair") or 2) for p in lining_pieces), 2),
         },
-        "standard_insole": next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "insole" in p.get("component_key", "")), None),
-        "standard_bottom_covering": next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "socks" in p.get("component_key", "")), None),
+        "standard_insole": next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "insole" in (p.get("component_key") or p.get("component") or "")), None),
+        "standard_bottom_covering": next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if any(k in (p.get("component_key") or p.get("component") or "") for k in ("socks", "covering"))), None),
+        "standard_eva_cushion": next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "eva" in (p.get("component_key") or p.get("component") or "")), None),
     }
 
     # Tech Pack Multi-Material Breakdown (Upper Top materials only — Lining & Canvas are calculated separately):
@@ -701,10 +702,13 @@ def simulate_nesting(
     canvas_cons = component_breakdown.get("canvas_reinforcement", {}).get("consumption_per_pair", 0.0) if has_canvas else 0.0
     strip_cons = round(sum(st["consumption_per_pair"] for st in calculated_strips), 4)
 
-    std_insole = next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "insole" in p.get("component_key", "")), None)
-    std_socks = next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "socks" in p.get("component_key", "")), None)
-    insole_cons = std_insole.get("consumption_per_pair", 0.0385) if std_insole else 0.0385
-    socks_cons = std_socks.get("consumption_per_pair", 0.125) if std_socks else 0.125
+    _presets_src = standard_presets or STANDARD_FACTORY_PRESETS
+    std_insole = next((p for p in _presets_src if "insole" in (p.get("component_key") or p.get("component") or "")), None)
+    std_socks = next((p for p in _presets_src if any(k in (p.get("component_key") or p.get("component") or "") for k in ("socks", "covering"))), None)
+    std_eva = next((p for p in _presets_src if "eva" in (p.get("component_key") or p.get("component") or "")), None)
+    insole_cons = float(std_insole.get("standard_consumption") or std_insole.get("consumption_per_pair") or 0.0385) if std_insole else 0.0385
+    socks_cons = float(std_socks.get("standard_consumption") or std_socks.get("consumption_per_pair") or 0.125) if std_socks else 0.125
+    eva_cons = float(std_eva.get("standard_consumption") or std_eva.get("consumption_per_pair") or 0.04) if std_eva else 0.04
 
     base_res["bom_summary"] = {
         "total_upper_top_consumption": tot_upper_top_cons,
@@ -714,6 +718,7 @@ def simulate_nesting(
         "canvas_consumption": canvas_cons,
         "insole_board_consumption": insole_cons,
         "socks_covering_consumption": socks_cons,
+        "eva_cushion_consumption": eva_cons,
         "total_upper_consumption_per_pair": round(tot_upper_top_cons + strip_cons, 4),
         "total_shoe_roll_consumption": round(tot_upper_top_cons + strip_cons + lining_cons + canvas_cons + socks_cons, 4),
         "overall_avg_efficiency_pct": round(
