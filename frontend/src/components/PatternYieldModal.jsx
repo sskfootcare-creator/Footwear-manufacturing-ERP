@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { http, formatApiError, friendlyAxiosError } from "../lib/api";
 import { SafeImage } from "./ImageUploader";
+import SearchableSelect from "./SearchableSelect";
 import {
   X, Upload, Scan, Grid, CheckCircle2, AlertCircle, ArrowRight,
   RefreshCw, Ruler, Layers, Scissors, SlidersHorizontal, ZoomIn,
@@ -1739,31 +1740,26 @@ export default function PatternYieldModal({
                                       <Layers className="w-3 h-3 text-[#C27842]" />
                                       <span>Tech Pack Material:</span>
                                     </span>
-                                    <select
+                                    <SearchableSelect
                                       value={p.material_id || p.material_name || ""}
-                                      onChange={(e) => handlePieceMaterialChange(p.piece_id, e.target.value)}
-                                      className="border border-slate-300 bg-amber-50/50 px-1.5 py-0.5 text-[10px] font-bold text-slate-800 focus:border-slate-900 max-w-[260px] truncate"
-                                    >
-                                      <option value="">-- Assign Tech Pack Material --</option>
-                                      {techPackMaterials.length > 0 && (
-                                        <optgroup label="Sample Tech Pack Materials">
-                                          {techPackMaterials.map((tm, tIdx) => (
-                                            <option key={`tp_${tm.material_id || tIdx}`} value={tm.material_id || tm.material_name}>
-                                              {tm.placement}: {tm.material_code ? `[${tm.material_code}] ` : ""}{tm.material_name}
-                                            </option>
-                                          ))}
-                                        </optgroup>
-                                      )}
-                                      {materialsList.length > 0 && (
-                                        <optgroup label="All Materials Master">
-                                          {materialsList.map((m) => (
-                                            <option key={m.id || m._id} value={m.id || m._id}>
-                                              [{m.code || "MAT"}] {m.name} ({m.material_form || "roll"})
-                                            </option>
-                                          ))}
-                                        </optgroup>
-                                      )}
-                                    </select>
+                                      onChange={(val) => handlePieceMaterialChange(p.piece_id, val)}
+                                      options={[
+                                        { id: "", label: "-- Assign Tech Pack Material --" },
+                                        ...techPackMaterials.map((tm, tIdx) => ({
+                                          id: tm.material_id || tm.material_name || `tp_${tIdx}`,
+                                          label: `${tm.placement}: ${tm.material_code ? `[${tm.material_code}] ` : ""}${tm.material_name}`,
+                                        })),
+                                        ...materialsList.map((m) => ({
+                                          id: m.id || m._id,
+                                          label: `[${m.code || "MAT"}] ${m.name} (${m.material_form || "roll"})`,
+                                        })),
+                                      ]}
+                                      getKey={(o) => o.id}
+                                      getLabel={(o) => o.label}
+                                      placeholder="Type to search material..."
+                                      className="min-w-[210px] max-w-[270px]"
+                                      inputClassName="!text-[10px] !py-1 !px-2 bg-amber-50/50 font-bold"
+                                    />
 
                                     {p.material_name && (
                                       <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-slate-100 border border-slate-300 text-slate-700 text-[9px] font-bold rounded">
@@ -1919,20 +1915,24 @@ export default function PatternYieldModal({
                           <span className="text-emerald-700 font-bold font-mono">Rate: ₹{laceMaterialRate}/m</span>
                         )}
                       </label>
-                      <select
+                      <SearchableSelect
                         value={laceMaterialId}
-                        onChange={(e) => handleSelectLaceMaterial(e.target.value)}
-                        className="w-full font-mono text-xs p-1.5 border border-slate-300 bg-white focus:outline-none focus:border-slate-900"
-                        data-testid="lace-material-select"
-                      >
-                        <option value="">-- Generic Roll Material --</option>
-                        {materialsList.map((m) => (
-                          <option key={m.id || m._id} value={m.id || m._id}>
-                            {m.code ? `[${m.code}] ` : ""}{m.name} ({m.category || "material"})
-                            {m.roll_width ? ` · ${m.roll_width}" Roll` : (m.material_form === "sheet" ? ` · Sheet ${m.sheet_width}"×${m.sheet_height}"` : "")}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => handleSelectLaceMaterial(val)}
+                        options={[
+                          { id: "", label: "-- Generic Roll Material --" },
+                          ...materialsList.map((m) => ({
+                            id: m.id || m._id,
+                            label: `${m.code ? `[${m.code}] ` : ""}${m.name} (${m.category || "material"})${
+                              m.roll_width ? ` · ${m.roll_width}" Roll` : m.material_form === "sheet" ? ` · Sheet ${m.sheet_width}"×${m.sheet_height}"` : ""
+                            }`,
+                          })),
+                        ]}
+                        getKey={(o) => o.id}
+                        getLabel={(o) => o.label}
+                        placeholder="Type to search material..."
+                        testId="lace-material-select"
+                        inputClassName="!text-xs !py-1.5 !px-2 font-mono"
+                      />
                     </div>
 
                     <div className="md:col-span-3">
@@ -2613,21 +2613,27 @@ export default function PatternYieldModal({
                     <label className="font-bold uppercase tracking-wider text-[10px] text-slate-500 block mb-1">
                       Raw Material Item
                     </label>
-                    <select
+                    <SearchableSelect
                       value={selectedMaterialId}
-                      onChange={(e) => {
-                        applyMaterialDimensions(e.target.value);
-                      }}
-                      className="w-full font-mono text-xs p-1.5 border-2 border-slate-300 bg-white focus:border-slate-900 focus:outline-none"
-                    >
-                      <option value="">-- Custom Material Specification --</option>
-                      {materialsList.map((m) => (
-                        <option key={m.id || m._id} value={m.id || m._id}>
-                          {m.code ? `[${m.code}] ` : ""}{m.name} ({m.category || "Material"})
-                          {m.material_form === "roll" && m.roll_width ? ` · ${m.roll_width}" Roll` : (m.material_form === "sheet" && m.sheet_width ? ` · Sheet ${m.sheet_width}"×${m.sheet_height}"` : "")}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => applyMaterialDimensions(val)}
+                      options={[
+                        { id: "", label: "-- Custom Material Specification --" },
+                        ...materialsList.map((m) => ({
+                          id: m.id || m._id,
+                          label: `${m.code ? `[${m.code}] ` : ""}${m.name} (${m.category || "Material"})${
+                            m.material_form === "roll" && m.roll_width
+                              ? ` · ${m.roll_width}" Roll`
+                              : m.material_form === "sheet" && m.sheet_width
+                              ? ` · Sheet ${m.sheet_width}"×${m.sheet_height}"`
+                              : ""
+                          }`,
+                        })),
+                      ]}
+                      getKey={(o) => o.id}
+                      getLabel={(o) => o.label}
+                      placeholder="Type to search material..."
+                      inputClassName="!text-xs !py-1.5 !px-2 font-mono border-2"
+                    />
                   </div>
 
                   {/* Roll Width Control (Presets + Custom) */}

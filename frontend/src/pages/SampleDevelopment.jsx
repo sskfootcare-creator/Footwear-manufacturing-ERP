@@ -2468,10 +2468,21 @@ function PhotoGalleryModal({ sample, onClose, onUpdated }) {
    ───────────────────────────────────────────────────────────────────────────── */
 function TransferToStyleModal({ sample, onClose, onSuccess }) {
   const sid = sample.id || sample._id;
-  const yieldSpec = sample.yield_spec || {};
+  const [freshSample, setFreshSample] = useState(sample);
+  const yieldSpec = freshSample.yield_spec || {};
   const stdPresets = yieldSpec.standard_presets || [];
-  const insolePreset = stdPresets.find((p) => (p.component_key || "").includes("insole"));
-  const socksPreset = stdPresets.find((p) => (p.component_key || "").includes("socks") || (p.component_key || "").includes("bottom"));
+  const insolePreset = stdPresets.find((p) => {
+    const k = p.component_key || p.component || "";
+    return k.includes("insole");
+  });
+  const socksPreset = stdPresets.find((p) => {
+    const k = p.component_key || p.component || "";
+    return k.includes("socks") || k.includes("bottom") || k.includes("covering");
+  });
+  const evaPreset = stdPresets.find((p) => {
+    const k = p.component_key || p.component || "";
+    return k.includes("eva");
+  });
 
   const [styleCode, setStyleCode] = useState("");
   const [loadingCode, setLoadingCode] = useState(true);
@@ -2508,22 +2519,30 @@ function TransferToStyleModal({ sample, onClose, onSuccess }) {
   useEffect(() => {
     let active = true;
     setLoadingCode(true);
-    http.get(`/samples/${sid}/next-style-code`)
-      .then((res) => {
-        if (active && res?.data?.style_code) {
-          setStyleCode(res.data.style_code);
+    Promise.all([
+      http.get(`/samples/${sid}/next-style-code`).catch(() => null),
+      http.get(`/samples/${sid}`).catch(() => null),
+    ])
+      .then(([codeRes, sampleRes]) => {
+        if (!active) return;
+        if (codeRes?.data?.style_code) {
+          setStyleCode(codeRes.data.style_code);
+        }
+        if (sampleRes?.data) {
+          setFreshSample(sampleRes.data);
+          const ys = sampleRes.data.yield_spec || {};
+          setYields(computeInitialYields(sampleRes.data, ys));
         }
       })
-      .catch(() => {})
       .finally(() => {
         if (active) setLoadingCode(false);
       });
     return () => { active = false; };
   }, [sid]);
 
-  const upper = sample.upper_spec || {};
-  const insole = sample.insole_spec || {};
-  const sole = sample.sole_spec || {};
+  const upper = freshSample.upper_spec || {};
+  const insole = freshSample.insole_spec || {};
+  const sole = freshSample.sole_spec || {};
   const matBreakdowns = yieldSpec.material_breakdown || [];
   const upperTopBreakdowns = matBreakdowns.filter(
     (mb) => !mb.is_lining && !mb.is_canvas && !(mb.placement || "").toLowerCase().includes("canvas")
@@ -2537,34 +2556,81 @@ function TransferToStyleModal({ sample, onClose, onSuccess }) {
         placement: "Primary",
       }];
 
-  const resolveUpperMatYield = (um, idx) => {
-    const matched = upperTopBreakdowns.find(
-      (mb) =>
-        (um.material_id && mb.material_id === um.material_id) ||
-        (um.material_name && mb.material_name === um.material_name) ||
-        (um.placement && mb.placement === um.placement)
-    ) || upperTopBreakdowns[idx];
-    return Number(matched?.yield_per_unit || yieldSpec?.component_breakdown?.upper?.yield_per_unit || yieldSpec?.yield_per_unit || 15.0);
-  };
+  const computeInitialYields = (smp, ys) => {
+    const u = smp?.upper_spec || {};
+    const mbs = ys?.material_breakdown || [];
+    const uTopMbs = mbs.filter(
+      (mb) => !mb.is_lining && !mb.is_canvas && !(mb.placement || "").toLowerCase().includes("canvas")
+    );
+    const uMats = Array.isArray(u.materials) && u.materials.length > 0
+      ? u.materials
+      : [{
+          material_id: u.upper_top_material_id || "",
+          material_name: u.upper_top_material_name || "Upper Material",
+          material_code: u.upper_top_material_code || "",
+          placement: "Primary",
+        }];
+    const presets = ys?.standard_presets || [];
+    const insP = presets.find((p) => (p.component_key || p.component || "").includes("insole"));
+    const sckP = presets.find((p) => {
+      const k = p.component_key || p.component || "";
+      return k.includes("socks") || k.includes("bottom") || k.includes("covering");
+    });
+    const evaP = presets.find((p) => (p.component_key || p.component || "").includes("eva"));
+    const strips = ys?.standard_strips || smp?.standard_strips || [];
 
-  // Material Yields in Pairs / Meter (pair/mtr) or Pairs / Sheet
-  const [yields, setYields] = useState(() => {
+    const resolveMatY = (um, idx) => {
+      const matchedMb = uTopMbs.find(
+        (mb) =>
+          (um.material_id && mb.material_id === um.material_id) ||
+          (um.material_name && mb.material_name === um.material_name) ||
+          (um.placement && mb.placement === um.placement)
+      ) || uTopMbs[idx];
+      const matchedStrip = strips.find(
+        (st) =>
+          (um.material_id && st.material_id === um.material_id) ||
+          (um.material_name && st.material_name === um.material_name)
+      );
+      const val =
+        Number(matchedMb?.yield_per_unit || 0) ||
+        Number(matchedStrip?.yield_per_unit || matchedStrip?.pairs_per_meter || 0) ||
+        Number(ys?.component_breakdown?.upper?.yield_per_unit || 0) ||
+        Number(ys?.yield_per_unit || 0);
+      return val > 0 ? val : 15.0;
+    };
+
+    const canvasMb = mbs.find((mb) => mb.is_canvas || (mb.placement || "").toLowerCase().includes("canvas"));
+    const liningMb = mbs.find((mb) => mb.is_lining || (mb.placement || "").toLowerCase().includes("lining"));
+    const canvasYield =
+      Number(canvasMb?.yield_per_unit || 0) ||
+      Number(ys?.component_breakdown?.canvas_reinforcement?.yield_per_unit || 0) ||
+      (ys?.bom_summary?.canvas_consumption > 0 ? parseFloat((1 / ys.bom_summary.canvas_consumption).toFixed(2)) : 0) ||
+      16.0;
+    const liningYield =
+      Number(liningMb?.yield_per_unit || 0) ||
+      Number(ys?.component_breakdown?.lining?.yield_per_unit || 0) ||
+      (ys?.bom_summary?.lining_consumption > 0 ? parseFloat((1 / ys.bom_summary.lining_consumption).toFixed(2)) : 0) ||
+      17.0;
+
     const base = {
-      upper_top: resolveUpperMatYield(upperMaterialsList[0], 0),
-      canvas: Number(yieldSpec?.component_breakdown?.canvas_reinforcement?.yield_per_unit || 16.0),
-      lining: Number(yieldSpec?.component_breakdown?.lining?.yield_per_unit || 17.0),
-      base_board: Number(insolePreset?.yield_per_unit || 26.0),
-      cushioning: 1.0,
-      socks_covering: Number(socksPreset?.yield_per_unit || 8.0),
+      upper_top: resolveMatY(uMats[0], 0),
+      canvas: canvasYield,
+      lining: liningYield,
+      base_board: Number(insP?.standard_yield ?? insP?.yield_per_unit ?? 26.0),
+      cushioning: Number(evaP?.standard_yield ?? evaP?.yield_per_unit ?? 1.0),
+      socks_covering: Number(sckP?.standard_yield ?? sckP?.yield_per_unit ?? 8.0),
       sole: 1.0,
       heel: 1.0,
       buckle: 1.0,
     };
-    upperMaterialsList.forEach((um, idx) => {
-      base[`upper_mat_${idx}`] = resolveUpperMatYield(um, idx);
+    uMats.forEach((um, idx) => {
+      base[`upper_mat_${idx}`] = resolveMatY(um, idx);
     });
     return base;
-  });
+  };
+
+  // Material Yields in Pairs / Meter (pair/mtr) or Pairs / Sheet
+  const [yields, setYields] = useState(() => computeInitialYields(sample, sample.yield_spec || {}));
 
   const handleTransfer = async () => {
     if (!actualPhotoUrl) {
