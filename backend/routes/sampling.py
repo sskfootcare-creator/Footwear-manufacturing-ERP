@@ -1200,8 +1200,8 @@ async def transfer_sample_to_style(
         heel_info = f"Heel: {sole_spec.get('heel_type', '').replace('_', ' ').title()} {sole_spec.get('heel_mould_name', '')} {sole_spec.get('heel_height', '')}"
         bom_items.append({
             "line_id": os.urandom(4).hex(),
-            "material_id": "",
-            "material_name": heel_info.strip(),
+            "material_id": sole_spec.get("heel_covering_material_id") or "",
+            "material_name": sole_spec.get("heel_covering_material_name") or heel_info.strip(),
             "material_code": "",
             "unit": "pair",
             "rate": 0.0,
@@ -1214,12 +1214,12 @@ async def transfer_sample_to_style(
         })
 
     # 1I. Buckle / Hardware (if selected)
-    if upper_spec.get("has_buckle") or upper_spec.get("buckle_spec"):
+    if upper_spec.get("has_buckle") or upper_spec.get("buckle_spec") or upper_spec.get("buckle_material_id"):
         bom_items.append({
             "line_id": os.urandom(4).hex(),
-            "material_id": "",
-            "material_name": f"Hardware Buckle: {upper_spec.get('buckle_spec') or 'Standard Buckle'}",
-            "material_code": "",
+            "material_id": upper_spec.get("buckle_material_id") or "",
+            "material_name": upper_spec.get("buckle_material_name") or f"Hardware Buckle: {upper_spec.get('buckle_spec') or 'Standard Buckle'}",
+            "material_code": upper_spec.get("buckle_material_code") or "",
             "unit": "pair",
             "rate": 0.0,
             "quantity": float(yields.get("buckle", 1.0)),
@@ -1230,17 +1230,29 @@ async def transfer_sample_to_style(
             "color": "",
         })
 
-    # Fill material rates from db.materials where material_id is present
+    # Fill material rates & IDs from db.materials (with name fallback if material_id is missing)
     for bi in bom_items:
+        m_doc = None
         if bi.get("material_id"):
             try:
                 m_doc = await db.materials.find_one({"_id": oid(bi["material_id"])})
-                if m_doc:
-                    bi["rate"] = float(m_doc.get("rate") or 0.0)
-                    if not bi.get("unit"):
-                        bi["unit"] = m_doc.get("unit") or "pair"
             except Exception:
-                pass
+                m_doc = None
+        elif bi.get("material_name"):
+            try:
+                raw_name = re.sub(r"^(?:Outsole|Hardware Buckle|Heel|Lining|Canvas):\s*", "", str(bi["material_name"])).strip()
+                raw_name = re.sub(r"\s*\([^)]*\)$", "", raw_name).strip()
+                if raw_name:
+                    m_doc = await db.materials.find_one({"name": {"$regex": f"^{re.escape(raw_name)}$", "$options": "i"}})
+                    if m_doc:
+                        bi["material_id"] = str(m_doc["_id"])
+                        bi["material_code"] = m_doc.get("code") or bi.get("material_code", "")
+            except Exception:
+                m_doc = None
+        if m_doc:
+            bi["rate"] = float(m_doc.get("rate") or 0.0)
+            if not bi.get("unit"):
+                bi["unit"] = m_doc.get("unit") or "pair"
 
     # 2. Labor Operations (Calculated at Planning stage, not during Sample-to-Style transfer)
     labor_items: List[Dict[str, Any]] = []

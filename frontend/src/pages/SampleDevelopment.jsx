@@ -1711,6 +1711,28 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
                     <div className="space-y-2">
                       <div>
+                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
+                          Select Buckle / Hardware (Materials Master):
+                        </label>
+                        <SearchableSelect
+                          options={[{ id: "", name: "-- Select Buckle from Materials Master --", code: "" }, ...materials]}
+                          value={formData.upper_spec?.buckle_material_id || ""}
+                          getKey={(m) => m.id || m._id || ""}
+                          getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}]` : "-- Select Buckle from Materials Master --"}
+                          placeholder="Type to search buckle/hardware..."
+                          inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                          onChange={(mid) => {
+                            const mat = materials.find((m) => (m.id || m._id) === mid);
+                            updateUpper("buckle_material_id", mid);
+                            updateUpper("buckle_material_name", mat ? mat.name : "");
+                            updateUpper("buckle_material_code", mat ? (mat.code || "") : "");
+                            if (mat && !formData.upper_spec?.buckle_spec) {
+                              updateUpper("buckle_spec", mat.name);
+                            }
+                          }}
+                        />
+                      </div>
+                      <div>
                         <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Buckle Specification (Size & Finish):</label>
                         <input
                           type="text"
