@@ -380,6 +380,7 @@ def simulate_nesting(
     # If no irregular pieces and no strips, return empty result
     if not pieces and not calculated_strips:
         res = _empty_yield_result(material_type)
+        res["standard_presets"] = standard_presets or STANDARD_FACTORY_PRESETS
         res["cutting_direction"] = cutting_direction
         res["measurement_unit"] = measurement_unit
         res["expected_pieces_count"] = expected_pieces_count

@@ -3455,7 +3455,7 @@ export default function PatternYieldModal({
                           </div>
                         );
                       })
-                    ) : (
+                    ) : (patternPieces || []).length > 0 ? (
                       /* Default single upper component fallback */
                       <div className="bg-white border-2 border-slate-900 p-4 space-y-3 shadow-ind">
                         <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
@@ -3580,7 +3580,7 @@ export default function PatternYieldModal({
                           })()}
                         </div>
                       </div>
-                    )}
+                    ) : null}
 
                     {/* Line 2: Folded Laces */}
                     {standardStrips.length > 0 && (
@@ -3656,21 +3656,23 @@ export default function PatternYieldModal({
                       {/* Summary Metrics List */}
                       <div className="space-y-2.5 text-xs font-mono">
                         {/* Upper Top Average & Total */}
-                        <div className="bg-white p-2.5 border border-slate-300 space-y-1 shadow-2xs">
-                          <span className="text-[10px] font-bold uppercase text-slate-500 block">Upper Top Materials (Main)</span>
-                          <div className="flex justify-between items-baseline">
-                            <span className="text-slate-600">Total Consumption:</span>
-                            <span className="font-bold text-[#C27842]">
-                              {yieldSpec?.bom_summary?.total_upper_top_consumption || yieldSpec?.consumption_per_pair || 0.07} m / pr
-                            </span>
+                        {((patternPieces || []).length > 0 || (Array.isArray(yieldSpec?.material_breakdown) && yieldSpec.material_breakdown.length > 0) || (yieldSpec?.consumption_per_pair > 0)) && (
+                          <div className="bg-white p-2.5 border border-slate-300 space-y-1 shadow-2xs">
+                            <span className="text-[10px] font-bold uppercase text-slate-500 block">Upper Top Materials (Main)</span>
+                            <div className="flex justify-between items-baseline">
+                              <span className="text-slate-600">Total Consumption:</span>
+                              <span className="font-bold text-[#C27842]">
+                                {yieldSpec?.bom_summary?.total_upper_top_consumption || yieldSpec?.consumption_per_pair || 0} m / pr
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-baseline">
+                              <span className="text-slate-600">Average per Material:</span>
+                              <span className="font-bold text-slate-900">
+                                {yieldSpec?.bom_summary?.avg_upper_top_consumption || (yieldSpec?.consumption_per_pair ? (yieldSpec.consumption_per_pair / Math.max(1, (yieldSpec.material_breakdown?.length || 1))).toFixed(4) : 0)} m / pr
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex justify-between items-baseline">
-                            <span className="text-slate-600">Average per Material:</span>
-                            <span className="font-bold text-slate-900">
-                              {yieldSpec?.bom_summary?.avg_upper_top_consumption || (yieldSpec?.consumption_per_pair ? (yieldSpec.consumption_per_pair / Math.max(1, (yieldSpec.material_breakdown?.length || 1))).toFixed(4) : 0.04)} m / pr
-                            </span>
-                          </div>
-                        </div>
+                        )}
 
                         {/* Laces */}
                         {standardStrips.length > 0 && (
@@ -3683,17 +3685,19 @@ export default function PatternYieldModal({
                         )}
 
                         {/* Lining Component from Tech Pack */}
-                        <div className="bg-white p-2.5 border border-slate-300 space-y-1 shadow-2xs">
-                          <span className="text-[10px] font-bold uppercase text-emerald-700 block">Lining Component</span>
-                          <div className="flex justify-between items-baseline">
-                            <span className="text-slate-600 truncate max-w-[130px]">
-                              {sample?.upper_spec?.lining_material_name || "Upper Lining (54\")"}:
-                            </span>
-                            <span className="font-bold text-emerald-800">
-                              {yieldSpec?.bom_summary?.lining_consumption || yieldSpec?.component_breakdown?.lining?.consumption_per_pair || 0.056} m / pr
-                            </span>
+                        {(sample?.upper_spec?.lining_material_name || (yieldSpec?.bom_summary?.lining_consumption > 0) || (yieldSpec?.component_breakdown?.lining?.consumption_per_pair > 0)) && (
+                          <div className="bg-white p-2.5 border border-slate-300 space-y-1 shadow-2xs">
+                            <span className="text-[10px] font-bold uppercase text-emerald-700 block">Lining Component</span>
+                            <div className="flex justify-between items-baseline">
+                              <span className="text-slate-600 truncate max-w-[130px]">
+                                {sample?.upper_spec?.lining_material_name || "Upper Lining (54\")"}:
+                              </span>
+                              <span className="font-bold text-emerald-800">
+                                {yieldSpec?.bom_summary?.lining_consumption || yieldSpec?.component_breakdown?.lining?.consumption_per_pair || 0} m / pr
+                              </span>
+                            </div>
                           </div>
-                        </div>
+                        )}
 
                         {/* Canvas Backing / Reinforcement from Tech Pack */}
                         {sample?.upper_spec?.canvas_backing && (
@@ -3731,7 +3735,7 @@ export default function PatternYieldModal({
                           <div className="flex justify-between items-baseline">
                             <span className="text-xs uppercase font-bold text-amber-400">Total Upper Roll Material:</span>
                             <span className="text-sm font-extrabold text-amber-300">
-                              {yieldSpec?.bom_summary?.total_upper_consumption_per_pair || (yieldSpec?.consumption_per_pair ? (parseFloat(yieldSpec.consumption_per_pair) + standardStrips.reduce((sum, s) => sum + (s.consumption_per_pair || 0), 0)).toFixed(4) : "0.088")} m/pr
+                              {yieldSpec?.bom_summary?.total_upper_consumption_per_pair ?? (parseFloat(yieldSpec?.consumption_per_pair || 0) + standardStrips.reduce((sum, s) => sum + (s.consumption_per_pair || 0), 0)).toFixed(4)} m/pr
                             </span>
                           </div>
                           <div className="flex justify-between items-baseline text-[11px] text-slate-300">

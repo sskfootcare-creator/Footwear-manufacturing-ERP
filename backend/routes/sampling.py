@@ -1857,7 +1857,7 @@ async def calculate_sample_yield(
     if presets_input is None:
         presets_input = (sample.get("yield_spec") or {}).get("standard_presets") or []
 
-    if not pieces_data and not strips_data:
+    if not pieces_data and not strips_data and not presets_input:
         raise HTTPException(400, "No pattern pieces or standard lace components available to calculate yield.")
 
     eff_upper_spec = payload.upper_spec or sample.get("upper_spec") or {}
