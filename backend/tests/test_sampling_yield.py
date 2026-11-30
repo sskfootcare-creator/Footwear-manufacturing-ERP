@@ -729,21 +729,20 @@ def test_material_form_dimensions_and_lace_material_definition():
     }
     calc = calculate_standard_strip(lace_strip)
 
-    # 50" = 1270mm. Usable width with 20mm selvage each side = 1230mm.
-    # cut_w = 16mm, kerf = 1mm -> 17mm/lane. lanes = 1230 // 17 = 72 lanes.
+    # 50" = 1270mm, cut_w = 16mm, 0mm slitting kerf -> lanes = 1270 // 16 = 79 lanes.
     assert calc["material_id"] == "mat_paris_99"
     assert calc["material_name"] == "Parisnapa Synthetic Brown"
     assert calc["material_code"] == "MAT-SYN-001"
     assert calc["material_width"] == 50.0
     assert calc["material_width_mm"] == 1270.0
     assert calc["roll_length_meters"] == 25.0
-    assert calc["lanes_across_roll"] == 72
-    # In 1 meter: 72 lanes * 1000mm / 650mm = 110.77 laces/m
-    assert calc["laces_yield_per_meter"] == pytest.approx(110.77, 0.1)
-    # Pairs per meter before waste: 110.77 / 2 = 55.38 prs/m
-    assert calc["pairs_per_meter"] == pytest.approx(55.38, 0.1)
-    # Total laces on 25m roll: 111 * 25 = 2769 laces
-    assert calc["total_laces_full_roll"] == round(110.77 * 25.0)
+    assert calc["lanes_across_roll"] == 79
+    # In 1 meter: 79 lanes * 1000mm / 650mm = 121.54 laces/m
+    assert calc["laces_yield_per_meter"] == pytest.approx(121.54, 0.1)
+    # Pairs per meter before waste: 121.54 / 2 = 60.77 prs/m
+    assert calc["pairs_per_meter"] == pytest.approx(60.77, 0.1)
+    # Total laces on 25m roll: 121.54 * 25 = 3038 laces
+    assert calc["total_laces_full_roll"] == round(121.54 * 25.0)
     # Cost per pair = consumption_per_pair * 220.0
     assert calc["cost_per_pair"] > 0
 

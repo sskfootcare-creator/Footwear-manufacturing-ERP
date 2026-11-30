@@ -332,7 +332,7 @@ ROUTE_MODULE_MAP = {
 
 def check_route_module_access(user: dict, path: str):
     """Enforce backend route-to-module authorization matrix (F-026)."""
-    if not user or user.get("role") == "admin":
+    if not user or user.get("role") == "admin" or not isinstance(path, str):
         return
     user_mods = set(get_user_modules(user))
     for prefix, required_mods in ROUTE_MODULE_MAP.items():
