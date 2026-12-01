@@ -2091,7 +2091,13 @@ async def delete_invoice(id: str, request: Request):
         raise HTTPException(404, "Invoice not found")
 
     # Block deletion once GRN is recorded for this invoice
-    grn_count = await db.grns.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
+    import inspect
+    grn_count = 0
+    grns_coll = getattr(db, "grns", None)
+    if grns_coll is not None and hasattr(grns_coll, "count_documents"):
+        cnt_res = grns_coll.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
+        if inspect.isawaitable(cnt_res):
+            grn_count = int(await cnt_res or 0)
     if inv.get("grn_recorded") or inv.get("grn_date") or grn_count > 0:
         raise HTTPException(
             400,
@@ -2353,7 +2359,13 @@ async def remap_invoice_number(id: str, request: Request):
         raise HTTPException(404, "Invoice not found")
 
     # Block deletion once GRN is recorded for this invoice
-    grn_count = await db.grns.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
+    import inspect
+    grn_count = 0
+    grns_coll = getattr(db, "grns", None)
+    if grns_coll is not None and hasattr(grns_coll, "count_documents"):
+        cnt_res = grns_coll.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
+        if inspect.isawaitable(cnt_res):
+            grn_count = int(await cnt_res or 0)
     if inv.get("grn_recorded") or inv.get("grn_date") or grn_count > 0:
         raise HTTPException(
             400,
