@@ -414,11 +414,15 @@ def _decorate_invoice(doc: dict, payments_map: dict | None = None, grns_map: dic
     grand = float(inv.get("grand_total") or 0)
     if grn_adj == 0.0 and inv.get("grn_adjustment"):
         grn_adj = float(inv.get("grn_adjustment") or 0.0)
+    cn_total = float(inv.get("credit_note_total") or 0.0)
 
-    net_after_grn = max(0.0, round(grand - grn_adj, 2))
+    net_after_grn = max(0.0, round(grand - grn_adj - cn_total, 2))
     outstanding = max(0.0, round(net_after_grn - paid, 2))
     inv["received_amount"] = round(paid, 2)
     inv["grn_adjustment"] = round(grn_adj, 2)
+    inv["credit_note_total"] = round(cn_total, 2)
+    inv["credit_notes_count"] = int(inv.get("credit_notes_count") or 0)
+    inv["sales_return_recorded"] = cn_total > 0 or bool(inv.get("sales_return_recorded"))
     inv["net_amount"] = net_after_grn
     inv["outstanding"] = outstanding
     inv["grn_date"] = grn_date
@@ -2085,6 +2089,14 @@ async def delete_invoice(id: str, request: Request):
     inv = await db.invoices.find_one({"_id": oid(id)})
     if not inv:
         raise HTTPException(404, "Invoice not found")
+
+    # Block deletion once GRN is recorded for this invoice
+    grn_count = await db.grns.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
+    if inv.get("grn_recorded") or inv.get("grn_date") or grn_count > 0:
+        raise HTTPException(
+            400,
+            "Cannot delete an invoice after GRN is recorded. Issue a GST Credit Note for returned goods instead.",
+        )
     
     job_ids = inv.get("job_ids", [])
     now = now_iso()
@@ -2163,6 +2175,167 @@ async def delete_invoice(id: str, request: Request):
 
 
 
+async def _next_credit_note_no(db) -> str:
+    today = datetime.now(timezone.utc)
+    yr = today.year
+    fy_start = yr - 1 if today.month < 4 else yr
+    fy_label = f"{str(fy_start)[-2:]}-{str(fy_start + 1)[-2:]}"
+    prefix = f"CN{fy_label}-"
+    docs = await db.credit_notes.find({"credit_note_no": {"$regex": f"^{re.escape(prefix)}"}}, {"credit_note_no": 1}).to_list(5000)
+    seqs = []
+    for d in docs:
+        m = re.search(r"(\d+)$", str(d.get("credit_note_no") or ""))
+        if m:
+            seqs.append(int(m.group(1)))
+    seq = max(seqs) + 1 if seqs else 1
+    return f"{prefix}{seq:03d}"
+
+
+@invoice_packing_router.get("/invoices/{id}/credit-notes")
+async def list_invoice_credit_notes(id: str, request: Request):
+    """List all GST Credit Notes / Sales Returns issued against an invoice."""
+    await _get_user(request)
+    db = _get_db(request)
+    docs = await db.credit_notes.find({"invoice_id": id}).sort("created_at", -1).to_list(200)
+    return [stringify(d) for d in docs]
+
+
+@invoice_packing_router.post("/invoices/{id}/credit-note")
+async def create_invoice_credit_note(id: str, request: Request):
+    """Issue a GST Credit Note (Section 34 CGST) for goods returned against an invoice."""
+    u = await _get_user(request)
+    require_roles("admin", "manager", "sales")(u)
+    db = _get_db(request)
+
+    inv = await db.invoices.find_one({"_id": oid(id)})
+    if not inv:
+        raise HTTPException(404, "Invoice not found")
+    if inv.get("status") == "voided" or inv.get("active") is False:
+        raise HTTPException(400, "Cannot issue a credit note against a voided invoice")
+
+    body = await request.json()
+    raw_items = body.get("items") or []
+    reason = str(body.get("reason") or "Sales Return").strip()
+    return_date = str(body.get("return_date") or datetime.now(timezone.utc).date().isoformat()).strip()
+    restock_fg = bool(body.get("restock_fg", True))
+    notes = str(body.get("notes") or "").strip()
+
+    cn_items = []
+    subtotal = 0.0
+    cgst_total = 0.0
+    sgst_total = 0.0
+    igst_total = 0.0
+
+    is_igst = float(inv.get("igst_amount") or 0) > 0 and float(inv.get("cgst_amount") or 0) == 0
+    default_gst = float(inv.get("gst_rate") or 5.0)
+    if float(inv.get("subtotal") or 0) > 0:
+        inferred_gst = round((float(inv.get("cgst_amount") or 0) + float(inv.get("sgst_amount") or 0) + float(inv.get("igst_amount") or 0)) * 100.0 / float(inv.get("subtotal")), 2)
+        if inferred_gst > 0:
+            default_gst = inferred_gst
+
+    for it in raw_items:
+        qty = float(it.get("return_qty") or it.get("quantity") or 0)
+        if qty <= 0:
+            continue
+        rate = float(it.get("rate") or it.get("unit_price") or 0)
+        gst_pct = float(it.get("gst_rate") if it.get("gst_rate") is not None else default_gst)
+        line_taxable = round(qty * rate, 2)
+        line_tax = round(line_taxable * (gst_pct / 100.0), 2)
+        if is_igst:
+            l_igst = line_tax
+            l_cgst = 0.0
+            l_sgst = 0.0
+        else:
+            l_cgst = round(line_tax / 2.0, 2)
+            l_sgst = round(line_tax - l_cgst, 2)
+            l_igst = 0.0
+
+        subtotal += line_taxable
+        cgst_total += l_cgst
+        sgst_total += l_sgst
+        igst_total += l_igst
+        cn_items.append({
+            "style_code": str(it.get("style_code") or "").strip(),
+            "color": str(it.get("color") or "").strip(),
+            "size": str(it.get("size") or "").strip(),
+            "return_qty": qty,
+            "rate": rate,
+            "gst_rate": gst_pct,
+            "taxable_value": line_taxable,
+            "cgst_amount": l_cgst,
+            "sgst_amount": l_sgst,
+            "igst_amount": l_igst,
+            "line_total": round(line_taxable + l_cgst + l_sgst + l_igst, 2),
+        })
+
+    if not cn_items:
+        raise HTTPException(400, "Enter at least one item with return quantity > 0")
+
+    subtotal = round(subtotal, 2)
+    cgst_total = round(cgst_total, 2)
+    sgst_total = round(sgst_total, 2)
+    igst_total = round(igst_total, 2)
+    total_credit = round(subtotal + cgst_total + sgst_total + igst_total, 2)
+
+    existing_cn = float(inv.get("credit_note_total") or 0.0)
+    grand = float(inv.get("grand_total") or 0.0)
+    if existing_cn + total_credit > grand + 0.01:
+        raise HTTPException(
+            400,
+            f"Credit note total ({total_credit}) exceeds remaining invoice value ({round(grand - existing_cn, 2)})",
+        )
+
+    cn_no = await _next_credit_note_no(db)
+    now_s = now_iso()
+    cn_doc = {
+        "credit_note_no": cn_no,
+        "invoice_id": id,
+        "invoice_no": inv.get("invoice_no", ""),
+        "po_id": inv.get("po_id", ""),
+        "po_number": inv.get("po_number", ""),
+        "client_name": inv.get("client_name", ""),
+        "client_gstin": inv.get("client_gstin", ""),
+        "return_date": return_date,
+        "reason": reason,
+        "notes": notes,
+        "items": cn_items,
+        "total_returned_qty": sum(i["return_qty"] for i in cn_items),
+        "subtotal": subtotal,
+        "cgst_amount": cgst_total,
+        "sgst_amount": sgst_total,
+        "igst_amount": igst_total,
+        "total_credit_amount": total_credit,
+        "restock_fg": restock_fg,
+        "created_by": u.get("email", ""),
+        "created_at": now_s,
+    }
+    res = await db.credit_notes.insert_one(cn_doc)
+    cn_doc["id"] = str(res.inserted_id)
+
+    await db.invoices.update_one(
+        {"_id": oid(id)},
+        {
+            "$inc": {"credit_note_total": total_credit, "credit_notes_count": 1},
+            "$set": {
+                "sales_return_recorded": True,
+                "last_credit_note_no": cn_no,
+                "updated_at": now_s,
+            },
+        },
+    )
+
+    if restock_fg and hasattr(db, "fg_inventory") and db.fg_inventory is not None:
+        for item in cn_items:
+            if item["style_code"] and item["return_qty"] > 0:
+                await db.fg_inventory.update_one(
+                    {"style_code": item["style_code"], "color": item["color"], "size": item["size"]},
+                    {"$inc": {"quantity": int(item["return_qty"])}, "$set": {"updated_at": now_s}},
+                    upsert=True,
+                )
+
+    return {"ok": True, "credit_note": stringify(cn_doc)}
+
+
 @invoice_packing_router.post("/invoices/{id}/remap-number")
 async def remap_invoice_number(id: str, request: Request):
     """Admin-only: Remap an invoice's invoice_no (e.g. SSK26-27-019 -> SSK26-27-060) across invoice, dispatch_records, production_jobs & GRNs."""
@@ -2178,6 +2351,14 @@ async def remap_invoice_number(id: str, request: Request):
     inv = await db.invoices.find_one({"_id": oid(id)})
     if not inv:
         raise HTTPException(404, "Invoice not found")
+
+    # Block deletion once GRN is recorded for this invoice
+    grn_count = await db.grns.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
+    if inv.get("grn_recorded") or inv.get("grn_date") or grn_count > 0:
+        raise HTTPException(
+            400,
+            "Cannot delete an invoice after GRN is recorded. Issue a GST Credit Note for returned goods instead.",
+        )
 
     old_no = str(inv.get("invoice_no") or "").strip()
     if old_no == new_no:

@@ -164,6 +164,7 @@ class GeneratePlanningVendorPOsIn(BaseModel):
     color: Optional[str] = ""
     expected_delivery_date: Optional[str] = ""
     notes: Optional[str] = ""
+    allocations: List[MaterialAllocationItem]
 
 
 class POExtensionResponseIn(BaseModel):
@@ -172,4 +173,3 @@ class POExtensionResponseIn(BaseModel):
     new_delivery_date: Optional[str] = ""
     new_expiry_date: Optional[str] = ""
     snooze_days: Optional[int] = 0
-    allocations: List[MaterialAllocationItem]

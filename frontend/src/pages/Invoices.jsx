@@ -46,6 +46,7 @@ import {
   Paperclip,
   Edit3,
   Hash,
+  RotateCcw,
 } from "lucide-react";
 
 const STATUS_COLOR = {
@@ -75,6 +76,8 @@ export default function Invoices() {
   const [deleteFor, setDeleteFor] = useState(null);
   const [remapInv, setRemapInv] = useState(null);
   const [remapSaving, setRemapSaving] = useState(false);
+  const [creditNoteFor, setCreditNoteFor] = useState(null);
+  const [cnSaving, setCnSaving] = useState(false);
   const [showForecast, setShowForecast] = useState(true);
   const [bankAccounts, setBankAccounts] = useState([]);
   const [cashAccounts, setCashAccounts] = useState([]);
@@ -507,6 +510,12 @@ export default function Invoices() {
                             <div className="text-[10px] font-mono text-purple-700 mt-0.5">
                               {r.grn_date} {r.grn_no ? `· ${r.grn_no}` : ""}
                             </div>
+                            {r.credit_note_total > 0 && (
+                              <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-mono font-bold">
+                                <RotateCcw className="w-2.5 h-2.5" />
+                                CN: {inr(r.credit_note_total)}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div>
@@ -645,6 +654,49 @@ export default function Invoices() {
                           );
                         })()}
                         <button
+                          onClick={async () => {
+                            let existingCns = [];
+                            try {
+                              const res = await http.get(`/invoices/${r.id}/credit-notes`);
+                              existingCns = res.data || [];
+                            } catch {}
+                            const baseLines = (r.line_items && r.line_items.length > 0 ? r.line_items : []).map((li) => ({
+                              style_code: li.style_code || "",
+                              color: li.color || "",
+                              size: li.size || "",
+                              invoiced_qty: Number(li.quantity || 0),
+                              return_qty: 0,
+                              rate: Number(li.unit_price || li.rate || 0),
+                              gst_rate: Number(li.gst_rate ?? r.gst_rate ?? 5),
+                            }));
+                            if (baseLines.length === 0) {
+                              baseLines.push({
+                                style_code: "RETURN",
+                                color: "",
+                                size: "",
+                                invoiced_qty: 0,
+                                return_qty: 0,
+                                rate: 0,
+                                gst_rate: Number(r.gst_rate ?? 5),
+                              });
+                            }
+                            setCreditNoteFor({
+                              inv: r,
+                              existingCns,
+                              return_date: new Date().toISOString().slice(0, 10),
+                              reason: "Goods Returned (Sales Return)",
+                              restock_fg: true,
+                              notes: "",
+                              items: baseLines,
+                            });
+                          }}
+                          className="text-slate-600 hover:text-rose-600 p-1.5"
+                          title="Sales Return / Issue GST Credit Note"
+                          data-testid={`inv-credit-note-${r.invoice_no}`}
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() =>
                             setRemapInv({
                               id: r.id,
@@ -659,14 +711,24 @@ export default function Invoices() {
                         >
                           <Hash className="w-4 h-4" />
                         </button>
-                        <button
-                          onClick={() => setDeleteFor(r)}
-                          className="text-slate-600 hover:text-red-600 p-1.5"
-                          title="Delete Invoice"
-                          data-testid={`inv-delete-${r.invoice_no}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {r.grn_recorded || r.grn_date ? (
+                          <span
+                            className="text-slate-300 p-1.5 inline-block cursor-not-allowed"
+                            title="Locked: GRN recorded — issue a GST Credit Note for returns"
+                            data-testid={`inv-delete-locked-${r.invoice_no}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => setDeleteFor(r)}
+                            className="text-slate-600 hover:text-red-600 p-1.5"
+                            title="Delete Invoice"
+                            data-testid={`inv-delete-${r.invoice_no}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -716,6 +778,180 @@ export default function Invoices() {
           </div>
         </Card>
       </div>
+
+      {creditNoteFor && (() => {
+        const cnSubtotal = creditNoteFor.items.reduce(
+          (s, it) => s + (Number(it.return_qty) || 0) * (Number(it.rate) || 0),
+          0
+        );
+        const cnTax = creditNoteFor.items.reduce(
+          (s, it) =>
+            s + (Number(it.return_qty) || 0) * (Number(it.rate) || 0) * ((Number(it.gst_rate) || 0) / 100),
+          0
+        );
+        const cnTotal = cnSubtotal + cnTax;
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="credit-note-modal">
+            <div className="bg-white border-2 border-slate-900 rounded-xl shadow-2xl max-w-2xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <div>
+                  <h3 className="font-bold text-sm text-slate-900">
+                    GST Credit Note / Sales Return — {creditNoteFor.inv.invoice_no}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {creditNoteFor.inv.client_name} · Invoice Total: {inr(creditNoteFor.inv.grand_total)} · Outstanding: {inr(creditNoteFor.inv.outstanding)}
+                  </p>
+                </div>
+                <button onClick={() => setCreditNoteFor(null)} className="text-slate-400 hover:text-slate-700">
+                  ✕
+                </button>
+              </div>
+
+              {creditNoteFor.existingCns?.length > 0 && (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5 text-xs">
+                  <div className="font-bold text-slate-700 uppercase text-[10px] tracking-wider">
+                    Issued Credit Notes ({creditNoteFor.existingCns.length})
+                  </div>
+                  {creditNoteFor.existingCns.map((cn) => (
+                    <div key={cn.id} className="flex items-center justify-between font-mono text-[11px] bg-white px-2.5 py-1.5 rounded border border-slate-200">
+                      <span className="font-bold text-rose-700">{cn.credit_note_no}</span>
+                      <span className="text-slate-600">{cn.return_date} · {cn.reason}</span>
+                      <span className="font-bold text-slate-900">{inr(cn.total_credit_amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <Input
+                  label="Return / Credit Note Date"
+                  type="date"
+                  value={creditNoteFor.return_date}
+                  onChange={(e) => setCreditNoteFor((c) => ({ ...c, return_date: e.target.value }))}
+                />
+                <Input
+                  label="Return Reason (GST Section 34)"
+                  value={creditNoteFor.reason}
+                  onChange={(e) => setCreditNoteFor((c) => ({ ...c, reason: e.target.value }))}
+                  placeholder="e.g. Goods Returned / Quality Rejection"
+                />
+              </div>
+
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase text-slate-600 font-bold">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Style / Color / Size</th>
+                      <th className="px-2 py-2 text-right">Invoiced</th>
+                      <th className="px-2 py-2 text-right w-24">Return Qty</th>
+                      <th className="px-2 py-2 text-right w-24">Rate (₹)</th>
+                      <th className="px-2 py-2 text-right w-16">GST %</th>
+                      <th className="px-3 py-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono">
+                    {creditNoteFor.items.map((it, idx) => {
+                      const lineVal = (Number(it.return_qty) || 0) * (Number(it.rate) || 0) * (1 + (Number(it.gst_rate) || 0) / 100);
+                      return (
+                        <tr key={idx}>
+                          <td className="px-3 py-1.5">
+                            <div className="font-bold text-slate-900">{it.style_code || "Item"}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {[it.color, it.size ? `Size ${it.size}` : ""].filter(Boolean).join(" · ") || "—"}
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5 text-right text-slate-500">{it.invoiced_qty || "—"}</td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="number"
+                              min="0"
+                              max={it.invoiced_qty > 0 ? it.invoiced_qty : undefined}
+                              value={it.return_qty}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setCreditNoteFor((c) => ({
+                                  ...c,
+                                  items: c.items.map((row, i) => (i === idx ? { ...row, return_qty: val } : row)),
+                                }));
+                              }}
+                              data-testid={`cn-return-qty-${idx}`}
+                              className="w-full px-2 py-1 border border-slate-300 rounded text-right bg-white font-bold"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={it.rate}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setCreditNoteFor((c) => ({
+                                  ...c,
+                                  items: c.items.map((row, i) => (i === idx ? { ...row, rate: val } : row)),
+                                }));
+                              }}
+                              className="w-full px-2 py-1 border border-slate-300 rounded text-right bg-white"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5 text-right text-slate-600">{it.gst_rate}%</td>
+                          <td className="px-3 py-1.5 text-right font-bold text-rose-700">{inr(lineVal)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={creditNoteFor.restock_fg}
+                    onChange={(e) => setCreditNoteFor((c) => ({ ...c, restock_fg: e.target.checked }))}
+                    className="rounded border-slate-300 text-[#C27842]"
+                  />
+                  <span>Restock returned pairs into Finished Goods inventory</span>
+                </label>
+                <div className="text-right font-mono space-y-0.5">
+                  <div className="text-slate-600">Taxable: {inr(cnSubtotal)} · GST: {inr(cnTax)}</div>
+                  <div className="text-sm font-extrabold text-rose-700">Credit Note Total: {inr(cnTotal)}</div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <BtnSecondary onClick={() => setCreditNoteFor(null)} disabled={cnSaving}>
+                  Cancel
+                </BtnSecondary>
+                <BtnPrimary
+                  disabled={cnSaving || cnTotal <= 0}
+                  data-testid="confirm-issue-credit-note-btn"
+                  onClick={async () => {
+                    try {
+                      setCnSaving(true);
+                      await http.post(`/invoices/${creditNoteFor.inv.id}/credit-note`, {
+                        return_date: creditNoteFor.return_date,
+                        reason: creditNoteFor.reason,
+                        restock_fg: creditNoteFor.restock_fg,
+                        notes: creditNoteFor.notes,
+                        items: creditNoteFor.items.filter((i) => Number(i.return_qty) > 0),
+                      });
+                      setCreditNoteFor(null);
+                      await load();
+                    } catch (err) {
+                      alert(err?.response?.data?.detail || "Failed to issue GST Credit Note");
+                    } finally {
+                      setCnSaving(false);
+                    }
+                  }}
+                >
+                  {cnSaving ? "Issuing..." : "Issue GST Credit Note"}
+                </BtnPrimary>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {remapInv && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="remap-invoice-modal">
