@@ -133,6 +133,9 @@ export default function SampleDevelopment() {
         lining_material_name: "",
         lining_material_code: "",
         cutting_operation: "die_cut",
+        upper_assembly_method: "sandwich_cut",
+        sandwich_layers: "2_layer",
+        cutting_method: "die_cut",
         stitching_operation: "stitching",
         edge_treatment: "none",
         has_buckle: false,
@@ -1668,18 +1671,111 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                     Upper Manufacturing Operations
                   </span>
 
+                  {/* 2 Ways of Making Footwear Upper */}
                   <div>
-                    <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Cutting / Pattern Operation:</label>
-                    <select
-                      value={formData.upper_spec?.cutting_operation || "die_cut"}
-                      onChange={(e) => updateUpper("cutting_operation", e.target.value)}
-                      className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
-                    >
-                      <option value="die_cut">Dye Cut (Die Cutting Press)</option>
-                      <option value="folding">Folding / Skiving Pattern</option>
-                      <option value="both">Both Die Cut + Folding</option>
-                    </select>
+                    <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1.5">
+                      Upper Construction Method:
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateUpper("upper_assembly_method", "sandwich_cut");
+                          updateUpper("cutting_operation", (formData.upper_spec?.cutting_method || "die_cut") === "hand_scissors" ? "hand_scissors" : "die_cut");
+                        }}
+                        className={`text-left p-2.5 border-2 transition ${
+                          (formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut"
+                            ? "border-[#2563EB] bg-blue-50/70"
+                            : "border-slate-300 bg-white hover:border-slate-400"
+                        }`}
+                        data-testid="upper-method-sandwich"
+                      >
+                        <div className="text-xs font-bold text-slate-900">1. Sandwich Cut (Bonded Layers)</div>
+                        <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                          Sandwich 2 or 3 layers first (Upper + Canvas + Lining), then cut together via Die or Scissors.
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateUpper("upper_assembly_method", "individual_cut_fold");
+                          updateUpper("cutting_operation", "both");
+                          updateUpper("stitching_operation", "stitching");
+                          updateUpper("edge_treatment", "folded_edge");
+                        }}
+                        className={`text-left p-2.5 border-2 transition ${
+                          formData.upper_spec?.upper_assembly_method === "individual_cut_fold"
+                            ? "border-[#2563EB] bg-blue-50/70"
+                            : "border-slate-300 bg-white hover:border-slate-400"
+                        }`}
+                        data-testid="upper-method-individual"
+                      >
+                        <div className="text-xs font-bold text-slate-900">2. Individual Cut &amp; Fold Assembly</div>
+                        <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                          Cut Canvas → Cut Upper → Place Canvas Behind → Fold → Apply Lining → Stitch.
+                        </div>
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Method-specific options */}
+                  {(formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut" ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
+                          Sandwich Layers:
+                        </label>
+                        <select
+                          value={formData.upper_spec?.sandwich_layers || (formData.upper_spec?.canvas_backing ? "3_layer" : "2_layer")}
+                          onChange={(e) => updateUpper("sandwich_layers", e.target.value)}
+                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                          data-testid="sandwich-layers-select"
+                        >
+                          <option value="2_layer">2-Layer Sandwich (Upper Top + Lining)</option>
+                          <option value="3_layer">3-Layer Sandwich (Upper Top + Canvas + Lining)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
+                          Cutting Tool / Method:
+                        </label>
+                        <select
+                          value={formData.upper_spec?.cutting_method || "die_cut"}
+                          onChange={(e) => {
+                            updateUpper("cutting_method", e.target.value);
+                            updateUpper("cutting_operation", e.target.value === "hand_scissors" ? "hand_scissors" : "die_cut");
+                          }}
+                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                          data-testid="cutting-method-select"
+                        >
+                          <option value="die_cut">Die Cut (Die Cutting Press)</option>
+                          <option value="hand_scissors">Hand Cut (Worker / Scissors)</option>
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div>
+                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
+                          Layer Cutting Method:
+                        </label>
+                        <select
+                          value={formData.upper_spec?.cutting_method || "die_cut"}
+                          onChange={(e) => updateUpper("cutting_method", e.target.value)}
+                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                          data-testid="cutting-method-select"
+                        >
+                          <option value="die_cut">Die Cut (Die Cutting Press per layer)</option>
+                          <option value="hand_scissors">Hand Cut (Worker / Scissors per layer)</option>
+                        </select>
+                      </div>
+                      <div className="p-2 bg-amber-50 border border-amber-200 text-[10px] font-mono text-amber-900">
+                        <span className="font-bold uppercase">Workflow: </span>
+                        1. Cut Canvas → 2. Cut Upper Top → 3. Canvas Behind Upper + Fold → 4. Apply Lining → 5. Stitch
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>

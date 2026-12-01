@@ -208,7 +208,13 @@ class UpperSpec(BaseModel):
     lining_material_id: Optional[str] = None
     lining_material_name: Optional[str] = None
     lining_material_code: Optional[str] = None
-    cutting_operation: Literal["folding", "die_cut", "both"] = "die_cut"
+    cutting_operation: Literal[
+        "folding", "die_cut", "both", "hand_scissors",
+        "sandwich_die_cut", "sandwich_hand_cut", "individual_cut_fold"
+    ] = "die_cut"
+    upper_assembly_method: Literal["sandwich_cut", "individual_cut_fold"] = "sandwich_cut"
+    sandwich_layers: Optional[Literal["2_layer", "3_layer"]] = "2_layer"
+    cutting_method: Literal["die_cut", "hand_scissors"] = "die_cut"
     stitching_operation: Literal["stitching", "no_stitching"] = "stitching"
     edge_treatment: Literal["edge_coloring", "folded_edge", "raw_edge", "none"] = "none"
     has_buckle: bool = False

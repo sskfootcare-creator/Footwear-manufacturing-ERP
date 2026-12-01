@@ -3170,9 +3170,10 @@ export default function PatternYieldModal({
                         className="bg-white shadow-md border border-slate-400"
                       >
                         <svg
-                          width={Math.min(960, canvasW * 0.7)}
-                          height={Math.min(500, canvasH * 0.7)}
+                          width={Math.min(920, canvasW * 0.65)}
+                          height={Math.min(540, Math.round(Math.min(920, canvasW * 0.65) * (canvasH / Math.max(1, canvasW))))}
                           viewBox={`0 0 ${canvasW} ${canvasH}`}
+                          preserveAspectRatio="xMidYMid meet"
                           className="bg-amber-50/20"
                         >
                           <defs>

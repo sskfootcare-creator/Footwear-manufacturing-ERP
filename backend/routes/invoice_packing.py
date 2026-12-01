@@ -2086,6 +2086,10 @@ async def update_direct_invoice(id: str, payload: DirectInvoiceIn, request: Requ
 
 @invoice_packing_router.delete("/invoices/{id}")
 async def delete_invoice(id: str, request: Request):
+    return await _void_or_delete_invoice(id, request, is_void=False)
+
+
+async def _void_or_delete_invoice(id: str, request: Request, is_void: bool = False):
     u = await _get_user(request)
     require_roles("admin", "manager")(u)
     db = _get_db(request)
@@ -2094,7 +2098,7 @@ async def delete_invoice(id: str, request: Request):
     if not inv:
         raise HTTPException(404, "Invoice not found")
 
-    # Block deletion once GRN is recorded for this invoice
+    # Block deletion/cancellation once GRN is recorded for this invoice
     import inspect
     grn_count = 0
     grns_coll = getattr(db, "grns", None)
@@ -2105,8 +2109,30 @@ async def delete_invoice(id: str, request: Request):
     if inv.get("grn_recorded") or inv.get("grn_date") or grn_count > 0:
         raise HTTPException(
             400,
-            "Cannot delete an invoice after GRN is recorded. Issue a GST Credit Note for returned goods instead.",
+            "Cannot delete or cancel an invoice after GRN is recorded. Issue a GST Credit Note for returned goods instead.",
         )
+
+    if not is_void:
+        if not inv.get("is_direct_invoice"):
+            raise HTTPException(
+                400,
+                "Kanban invoices cannot be deleted — use Cancel Invoice instead.",
+            )
+        created_at = inv.get("created_at")
+        if created_at:
+            try:
+                created_dt = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+                if created_dt.tzinfo is None:
+                    created_dt = created_dt.replace(tzinfo=timezone.utc)
+                if (datetime.now(timezone.utc) - created_dt).total_seconds() > 72 * 3600:
+                    raise HTTPException(
+                        400,
+                        "Direct invoice can only be deleted within 72 hours of creation.",
+                    )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
     
     job_ids = inv.get("job_ids", [])
     now = now_iso()
@@ -2346,91 +2372,10 @@ async def create_invoice_credit_note(id: str, request: Request):
     return {"ok": True, "credit_note": stringify(cn_doc)}
 
 
-@invoice_packing_router.post("/invoices/{id}/remap-number")
-async def remap_invoice_number(id: str, request: Request):
-    """Admin-only: Remap an invoice's invoice_no (e.g. SSK26-27-019 -> SSK26-27-060) across invoice, dispatch_records, production_jobs & GRNs."""
-    u = await _get_user(request)
-    require_roles("admin", "manager")(u)
-    db = _get_db(request)
-    body = await request.json()
-    new_no = str(body.get("new_invoice_no") or "").strip().upper()
-    reason = str(body.get("reason") or "").strip()
-    if not new_no:
-        raise HTTPException(400, "new_invoice_no is required")
-
-    inv = await db.invoices.find_one({"_id": oid(id)})
-    if not inv:
-        raise HTTPException(404, "Invoice not found")
-
-    # Block deletion once GRN is recorded for this invoice
-    import inspect
-    grn_count = 0
-    grns_coll = getattr(db, "grns", None)
-    if grns_coll is not None and hasattr(grns_coll, "count_documents"):
-        cnt_res = grns_coll.count_documents({"$or": [{"invoice_id": id}, {"invoice_no": inv.get("invoice_no")}]})
-        if inspect.isawaitable(cnt_res):
-            grn_count = int(await cnt_res or 0)
-    if inv.get("grn_recorded") or inv.get("grn_date") or grn_count > 0:
-        raise HTTPException(
-            400,
-            "Cannot delete an invoice after GRN is recorded. Issue a GST Credit Note for returned goods instead.",
-        )
-
-    old_no = str(inv.get("invoice_no") or "").strip()
-    if old_no == new_no:
-        return {"ok": True, "invoice_no": new_no, "message": "Invoice number unchanged"}
-
-    dup = await db.invoices.find_one({
-        "invoice_no": new_no,
-        "_id": {"$ne": oid(id)},
-        "status": {"$nin": ["voided", "cancelled"]},
-        "active": {"$ne": False},
-    })
-    if dup:
-        raise HTTPException(409, f"Invoice number '{new_no}' is already assigned to another active invoice")
-
-    now_s = now_iso()
-    await db.invoices.update_one(
-        {"_id": oid(id)},
-        {"$set": {
-            "invoice_no": new_no,
-            "remapped_from": old_no,
-            "remap_reason": reason or "Manual invoice number alignment",
-            "remapped_at": now_s,
-            "remapped_by": u.get("email", ""),
-            "updated_at": now_s,
-        }},
-    )
-
-    job_ids = inv.get("job_ids") or []
-    dr_or = [{"invoice_id": id}, {"invoice_no": old_no}]
-    if job_ids:
-        dr_or.append({"job_ids": {"$in": job_ids}})
-    await db.dispatch_records.update_many(
-        {"$or": dr_or},
-        {"$set": {"invoice_no": new_no, "updated_at": now_s}},
-    )
-
-    if job_ids:
-        job_oids = [oid(j) for j in job_ids if ObjectId.is_valid(str(j))]
-        if job_oids:
-            await db.production_jobs.update_many(
-                {"_id": {"$in": job_oids}},
-                {"$set": {"invoice_no": new_no, "updated_at": now_s}},
-            )
-
-    await db.grns.update_many(
-        {"$or": [{"invoice_id": id}, {"invoice_no": old_no}]},
-        {"$set": {"invoice_no": new_no, "updated_at": now_s}},
-    )
-
-    return {"ok": True, "old_invoice_no": old_no, "new_invoice_no": new_no}
-
-
 @invoice_packing_router.post("/invoices/{id}/void")
 async def void_invoice(id: str, request: Request):
-    """Explicit audit-compliant endpoint to void an invoice and revert related state (F-022)."""
-    return await delete_invoice(id, request)
+    """Explicit audit-compliant endpoint to cancel/void a Kanban invoice and revert related state (F-022)."""
+    return await _void_or_delete_invoice(id, request, is_void=True)
 
 
 @invoice_packing_router.post("/invoices/merged", dependencies=[Depends(pdf_rate_limiter)])

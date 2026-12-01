@@ -45,8 +45,8 @@ import {
   Send,
   Paperclip,
   Edit3,
-  Hash,
   RotateCcw,
+  Ban,
 } from "lucide-react";
 
 const STATUS_COLOR = {
@@ -74,8 +74,8 @@ export default function Invoices() {
   const [grnFor, setGrnFor] = useState(null);
   const [paymentFor, setPaymentFor] = useState(null);
   const [deleteFor, setDeleteFor] = useState(null);
-  const [remapInv, setRemapInv] = useState(null);
-  const [remapSaving, setRemapSaving] = useState(false);
+  const [cancelFor, setCancelFor] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
   const [creditNoteFor, setCreditNoteFor] = useState(null);
   const [cnSaving, setCnSaving] = useState(false);
   const [showForecast, setShowForecast] = useState(true);
@@ -130,6 +130,8 @@ export default function Invoices() {
       if (!r.grn_recorded && !r.grn_date) return false;
     } else if (filter === "awaiting_grn") {
       if (r.grn_recorded || r.grn_date) return false;
+    } else if (filter === "credit_notes") {
+      if (!(r.credit_note_total > 0 || r.sales_return_recorded)) return false;
     } else if (filter !== "all" && r.status !== filter) {
       return false;
     }
@@ -433,6 +435,17 @@ export default function Invoices() {
                 >
                   Paid ({paid.length})
                 </button>
+                <button
+                  onClick={() => setFilter("credit_notes")}
+                  className={`px-2.5 py-1 rounded font-semibold flex items-center gap-1 transition-colors ${
+                    filter === "credit_notes"
+                      ? "bg-rose-600 text-white"
+                      : "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                  }`}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Credit Notes ({rows.filter((r) => r.credit_note_total > 0 || r.sales_return_recorded).length})
+                </button>
               </div>
             </div>
 
@@ -446,21 +459,21 @@ export default function Invoices() {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm" data-testid="invoices-table">
-              <thead className="bg-slate-50 border-b border-slate-200">
+              <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-20">
                 <tr className="text-left text-[10px] uppercase tracking-wider text-slate-600">
-                  <th className="px-4 py-2 font-bold">Invoice #</th>
-                  <th className="px-4 py-2 font-bold">Date</th>
-                  <th className="px-4 py-2 font-bold">Client</th>
-                  <th className="px-4 py-2 font-bold">PO #</th>
-                  <th className="px-4 py-2 font-bold text-right">Amount</th>
-                  <th className="px-4 py-2 font-bold text-right">Received</th>
-                  <th className="px-4 py-2 font-bold text-right">
+                  <th className="px-4 py-2.5 font-bold sticky left-0 z-30 bg-slate-50 border-r border-slate-200 whitespace-nowrap">Invoice #</th>
+                  <th className="px-4 py-2.5 font-bold whitespace-nowrap">Date</th>
+                  <th className="px-4 py-2.5 font-bold whitespace-nowrap">Client</th>
+                  <th className="px-4 py-2.5 font-bold whitespace-nowrap">PO #</th>
+                  <th className="px-4 py-2.5 font-bold text-right whitespace-nowrap">Amount</th>
+                  <th className="px-4 py-2.5 font-bold text-right whitespace-nowrap">Received</th>
+                  <th className="px-4 py-2.5 font-bold text-right whitespace-nowrap">
                     Outstanding
                   </th>
-                  <th className="px-4 py-2 font-bold">GRN Status</th>
-                  <th className="px-4 py-2 font-bold">Due (45d)</th>
-                  <th className="px-4 py-2 font-bold">Status</th>
-                  <th className="px-4 py-2 font-bold text-right">Action</th>
+                  <th className="px-4 py-2.5 font-bold whitespace-nowrap">GRN Status</th>
+                  <th className="px-4 py-2.5 font-bold whitespace-nowrap">Due (45d)</th>
+                  <th className="px-4 py-2.5 font-bold whitespace-nowrap">Status</th>
+                  <th className="px-4 py-2.5 font-bold text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -477,27 +490,29 @@ export default function Invoices() {
                   paginatedInvoices.map((r) => (
                     <tr
                       key={r.id}
-                      className="border-b border-slate-100 hover:bg-slate-50"
+                      className="group border-b border-slate-100 hover:bg-slate-50/90 transition-colors"
                       data-testid={`invoice-row-${r.invoice_no}`}
                     >
-                      <td className="px-4 py-2 font-mono font-bold">
+                      <td className="px-4 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap sticky left-0 z-10 bg-white group-hover:bg-slate-50 border-r border-slate-100">
                         {r.invoice_no}
                       </td>
-                      <td className="px-4 py-2 font-mono text-xs">
+                      <td className="px-4 py-2.5 font-mono text-xs text-slate-600 whitespace-nowrap">
                         {r.invoice_date}
                       </td>
-                      <td className="px-4 py-2 text-xs">{r.client_name}</td>
-                      <td className="px-4 py-2 font-mono text-xs">
+                      <td className="px-4 py-2.5 text-xs font-medium text-slate-800 min-w-[140px] max-w-[190px] truncate" title={r.client_name}>
+                        {r.client_name}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-slate-700 whitespace-nowrap">
                         {r.po_number || (r.po_numbers || []).join(", ")}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono">
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {inr(r.net_amount || 0)}
                       </td>
 
-                      <td className="px-4 py-2 text-right font-mono text-[#16A34A]">
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#16A34A] whitespace-nowrap">
                         {inr(r.received_amount || 0)}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono font-bold">
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold whitespace-nowrap">
                         {inr(r.outstanding || 0)}
                       </td>
                       <td className="px-4 py-2 whitespace-nowrap">
@@ -570,11 +585,12 @@ export default function Invoices() {
                           {r.status}
                         </Badge>
                       </td>
-                      <td className="px-4 py-2 text-right whitespace-nowrap">
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-0.5">
                         <button
                           onClick={() => openInvoice(r.id)}
-                          className="text-slate-600 hover:text-[#2563EB] p-1.5"
-                          title="View"
+                          className="text-slate-600 hover:text-[#2563EB] hover:bg-blue-50 p-1.5 rounded-lg transition-colors"
+                          title="View Invoice"
                           data-testid={`inv-view-${r.invoice_no}`}
                         >
                           <Eye className="w-4 h-4" />
@@ -583,7 +599,7 @@ export default function Invoices() {
                           href={`${API}/invoices/${r.id}/file?token=${localStorage.getItem('token') || ''}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-slate-600 hover:text-[#C27842] p-1.5 inline-block"
+                          className="text-slate-600 hover:text-[#C27842] hover:bg-amber-50 p-1.5 rounded-lg inline-block transition-colors"
                           title="Download PDF"
                           data-testid={`inv-download-${r.invoice_no}`}
                         >
@@ -635,24 +651,19 @@ export default function Invoices() {
                         {r.is_direct_invoice && (() => {
                           const createdMs = r.created_at ? new Date(r.created_at).getTime() : 0;
                           const canEdit72h = createdMs > 0 && (Date.now() - createdMs) <= 72 * 3600 * 1000;
-                          return canEdit72h ? (
+                          if (!canEdit72h) return null;
+                          return (
                             <button
                               onClick={() => setEditingDirectInvoice(r)}
-                              className="text-slate-600 hover:text-blue-600 p-1.5"
+                              className="text-slate-600 hover:text-blue-600 hover:bg-blue-50 p-1.5 rounded-lg transition-colors"
                               title="Edit Direct Invoice (within 72h window)"
                               data-testid={`inv-edit-${r.invoice_no}`}
                             >
                               <Edit3 className="w-4 h-4" />
                             </button>
-                          ) : (
-                            <span
-                              className="text-slate-300 p-1.5 inline-block cursor-not-allowed"
-                              title="Direct Invoice edit locked (72h window expired)"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </span>
                           );
                         })()}
+                        <span className="w-px h-4 bg-slate-200 mx-1 inline-block" />
                         <button
                           onClick={async () => {
                             let existingCns = [];
@@ -696,39 +707,34 @@ export default function Invoices() {
                         >
                           <RotateCcw className="w-4 h-4" />
                         </button>
-                        <button
-                          onClick={() =>
-                            setRemapInv({
-                              id: r.id,
-                              old_no: r.invoice_no,
-                              new_invoice_no: r.invoice_no,
-                              reason: "",
-                            })
+                        {!(r.grn_recorded || r.grn_date) && (() => {
+                          if (r.is_direct_invoice) {
+                            const createdMs = r.created_at ? new Date(r.created_at).getTime() : 0;
+                            const canDelete72h = createdMs > 0 && (Date.now() - createdMs) <= 72 * 3600 * 1000;
+                            if (!canDelete72h) return null;
+                            return (
+                              <button
+                                onClick={() => setDeleteFor(r)}
+                                className="text-slate-600 hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors"
+                                title="Delete Direct Invoice (within 72h window)"
+                                data-testid={`inv-delete-${r.invoice_no}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            );
                           }
-                          className="text-slate-600 hover:text-[#C27842] p-1.5"
-                          title="Remap / Assign Invoice Number"
-                          data-testid={`inv-remap-${r.invoice_no}`}
-                        >
-                          <Hash className="w-4 h-4" />
-                        </button>
-                        {r.grn_recorded || r.grn_date ? (
-                          <span
-                            className="text-slate-300 p-1.5 inline-block cursor-not-allowed"
-                            title="Locked: GRN recorded — issue a GST Credit Note for returns"
-                            data-testid={`inv-delete-locked-${r.invoice_no}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() => setDeleteFor(r)}
-                            className="text-slate-600 hover:text-red-600 p-1.5"
-                            title="Delete Invoice"
-                            data-testid={`inv-delete-${r.invoice_no}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                          return (
+                            <button
+                              onClick={() => setCancelFor(r)}
+                              className="text-slate-600 hover:text-amber-700 hover:bg-amber-50 p-1.5 rounded-lg transition-colors"
+                              title="Cancel Kanban Invoice (reverts job to QC & Pack)"
+                              data-testid={`inv-cancel-${r.invoice_no}`}
+                            >
+                              <Ban className="w-4 h-4" />
+                            </button>
+                          );
+                        })()}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -953,63 +959,42 @@ export default function Invoices() {
         );
       })()}
 
-      {remapInv && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="remap-invoice-modal">
+      {cancelFor && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="cancel-invoice-modal">
           <div className="bg-white border-2 border-slate-900 rounded-xl shadow-2xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h3 className="font-bold text-sm text-slate-900">
-                Remap Invoice Number — {remapInv.old_no}
+                Cancel Kanban Invoice — {cancelFor.invoice_no}
               </h3>
-              <button onClick={() => setRemapInv(null)} className="text-slate-400 hover:text-slate-700">
+              <button onClick={() => setCancelFor(null)} className="text-slate-400 hover:text-slate-700">
                 ✕
               </button>
             </div>
-            <div className="space-y-3 text-xs">
-              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-900">
-                Updates the invoice number across this Invoice, its Kanban Dispatch Record, Production Jobs, and GRNs without altering amounts or other invoices.
-              </div>
-              <Input
-                label="New Invoice Number"
-                value={remapInv.new_invoice_no}
-                onChange={(e) => setRemapInv((m) => ({ ...m, new_invoice_no: e.target.value.toUpperCase() }))}
-                placeholder="e.g. SSK26-27-060"
-                testId="remap-invoice-no-input"
-              />
-              <Input
-                label="Reason / Reference"
-                value={remapInv.reason}
-                onChange={(e) => setRemapInv((m) => ({ ...m, reason: e.target.value }))}
-                placeholder="e.g. Excel invoice SSK26-27-060 created for PO 2220012912"
-              />
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
+              <p className="font-bold">This will mark invoice {cancelFor.invoice_no} as Cancelled (Voided) in the GST audit log.</p>
+              <p>Linked Kanban production job(s) will be reverted to <strong>QC &amp; Pack</strong>, and any packed cartons will be released.</p>
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-              <BtnSecondary onClick={() => setRemapInv(null)} disabled={remapSaving}>
-                Cancel
+              <BtnSecondary onClick={() => setCancelFor(null)} disabled={cancelling}>
+                Keep Invoice
               </BtnSecondary>
               <BtnPrimary
-                disabled={remapSaving}
-                data-testid="confirm-remap-invoice-btn"
+                disabled={cancelling}
+                data-testid="confirm-cancel-invoice-btn"
                 onClick={async () => {
-                  if (!remapInv.new_invoice_no.trim()) {
-                    alert("Please enter a new invoice number");
-                    return;
-                  }
                   try {
-                    setRemapSaving(true);
-                    await http.post(`/invoices/${remapInv.id}/remap-number`, {
-                      new_invoice_no: remapInv.new_invoice_no.trim(),
-                      reason: remapInv.reason.trim(),
-                    });
-                    setRemapInv(null);
+                    setCancelling(true);
+                    await http.post(`/invoices/${cancelFor.id}/void`, {});
+                    setCancelFor(null);
                     await load();
                   } catch (err) {
-                    alert(err?.response?.data?.detail || "Failed to remap invoice number");
+                    alert(err?.response?.data?.detail || "Failed to cancel invoice");
                   } finally {
-                    setRemapSaving(false);
+                    setCancelling(false);
                   }
                 }}
               >
-                {remapSaving ? "Updating..." : "Update Invoice #"}
+                {cancelling ? "Cancelling..." : "Confirm Cancel Invoice"}
               </BtnPrimary>
             </div>
           </div>
