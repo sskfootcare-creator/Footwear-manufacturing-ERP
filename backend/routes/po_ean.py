@@ -446,29 +446,48 @@ async def _resolve_style_for_row(
         style_id = str(candidate_line.get("style_id") or "")
         matched = True
 
-    # Stage 3: Check direct in db.styles
+    po_style_codes_lower = {
+        str(li.get("style_code") or li.get("code") or "").strip().lower()
+        for li in po_lines
+        if (li.get("style_code") or li.get("code"))
+    }
+
+    # Stage 3: Check direct in db.styles (must belong to PO if PO has line items)
     if not matched and db is not None:
         st_doc = await db.styles.find_one({"code": {"$regex": f"^{re.escape(clean_raw_style)}$", "$options": "i"}})
         if not st_doc and norm_raw:
             st_doc = await db.styles.find_one({"code": {"$regex": f"^{re.escape(norm_raw)}$", "$options": "i"}})
         if st_doc:
-            style_code = st_doc.get("code", style_code)
-            style_id = str(st_doc["_id"])
-            matched = True
+            cand_sc = st_doc.get("code", style_code)
+            if not po_style_codes_lower or cand_sc.strip().lower() in po_style_codes_lower:
+                style_code = cand_sc
+                style_id = str(st_doc["_id"])
+                matched = True
 
-    # Stage 4: Resolver via db.sku_map or resolve_style
+    # Stage 4: Resolver via db.sku_map or resolve_style (must belong to PO if PO has line items)
     if not matched and db is not None:
         try:
-            # Check direct sku_map
-            sm_doc = await db.sku_map.find_one({
+            sm_candidates = await db.sku_map.find({
                 "$or": [
-                    {"client_sku": {"$regex": f"^{re.escape(clean_raw_style)}", "$options": "i"}},
-                    {"external_sku": {"$regex": f"^{re.escape(clean_raw_style)}", "$options": "i"}},
-                    {"client_sku": {"$regex": f"^{re.escape(norm_raw)}", "$options": "i"}},
+                    {"client_sku": {"$regex": f"^{re.escape(clean_raw_style)}$", "$options": "i"}},
+                    {"external_sku": {"$regex": f"^{re.escape(clean_raw_style)}$", "$options": "i"}},
+                    {"client_sku": {"$regex": f"^{re.escape(norm_raw)}$", "$options": "i"}},
+                    {"external_sku": {"$regex": f"^{re.escape(norm_raw)}$", "$options": "i"}},
                 ]
-            })
-            if sm_doc and (sm_doc.get("internal_style") or sm_doc.get("style_code")):
-                style_code = sm_doc.get("internal_style") or sm_doc.get("style_code")
+            }).to_list(50)
+            chosen_sm = None
+            if po_style_codes_lower:
+                chosen_sm = next(
+                    (
+                        d for d in sm_candidates
+                        if (d.get("internal_style") or d.get("style_code") or "").strip().lower() in po_style_codes_lower
+                    ),
+                    None,
+                )
+            elif sm_candidates:
+                chosen_sm = sm_candidates[0]
+            if chosen_sm and (chosen_sm.get("internal_style") or chosen_sm.get("style_code")):
+                style_code = chosen_sm.get("internal_style") or chosen_sm.get("style_code")
                 matched = True
         except Exception as e:
             log.debug(f"sku_map find error: {e}")
@@ -485,13 +504,29 @@ async def _resolve_style_for_row(
                 db=db,
             )
             if res.get("matched") and res.get("style_code"):
-                style_code = res["style_code"]
-                color = res.get("color") or color
-                size = res.get("size") or size
-                style_id = res.get("style_id")
-                matched = True
+                cand_sc = res["style_code"]
+                if not po_style_codes_lower or cand_sc.strip().lower() in po_style_codes_lower:
+                    style_code = cand_sc
+                    color = res.get("color") or color
+                    size = res.get("size") or size
+                    style_id = res.get("style_id")
+                    matched = True
         except Exception as e:
             log.debug(f"resolve_style check error: {e}")
+
+    # Stage 5: Single-style PO fallback by matching color + size on PO line items
+    if not matched and len(po_style_codes_lower) == 1 and clean_raw_size:
+        for line in po_lines:
+            po_col = str(line.get("color") or "").strip()
+            po_sz = str(line.get("size") or "").strip()
+            col_matches = (not clean_raw_color) or (not po_col) or (clean_raw_color.lower() == po_col.lower())
+            if col_matches and clean_raw_size.lower() == po_sz.lower():
+                style_code = line.get("style_code") or line.get("code") or style_code
+                color = line.get("color") or color
+                size = str(line.get("size") or size)
+                style_id = str(line.get("style_id") or "")
+                matched = True
+                break
 
     return style_code, color, size, matched, style_id
 
@@ -510,6 +545,61 @@ async def list_po_ean_codes(po_id: str, request: Request):
         raise HTTPException(404, "PO not found")
     
     docs = await db.po_ean_codes.find({"po_id": po_id}).sort([("style_code", 1), ("color", 1), ("size", 1)]).to_list(2000)
+
+    # Gather already-mapped EANs for the PO's styles from sku_ean_codes & other POs
+    po_lines = po.get("line_items") or po.get("items") or []
+    style_codes = list({
+        str(li.get("style_code") or li.get("code") or "").strip()
+        for li in po_lines
+        if (li.get("style_code") or li.get("code"))
+    })
+    style_ids = list({
+        str(li.get("style_id") or "").strip()
+        for li in po_lines
+        if li.get("style_id")
+    })
+    style_id_to_code = {
+        str(li.get("style_id")): str(li.get("style_code") or li.get("code") or "").strip()
+        for li in po_lines
+        if li.get("style_id") and (li.get("style_code") or li.get("code"))
+    }
+    if style_codes:
+        style_docs = await db.styles.find(
+            {"code": {"$in": style_codes}}, {"_id": 1, "code": 1}
+        ).to_list(100)
+        for sd in style_docs:
+            sid_str = str(sd["_id"])
+            if sid_str not in style_ids:
+                style_ids.append(sid_str)
+            style_id_to_code[sid_str] = sd.get("code", "")
+
+    suggested_map = {}
+    if style_codes:
+        other_po_eans = await db.po_ean_codes.find(
+            {"style_code": {"$in": style_codes}, "po_id": {"$ne": po_id}}
+        ).sort("imported_at", -1).to_list(2000)
+        for oe in other_po_eans:
+            sc = str(oe.get("style_code") or "").strip()
+            col = str(oe.get("color") or "").strip()
+            sz = str(oe.get("size") or "").strip()
+            ean = str(oe.get("ean_code") or "").strip()
+            if sc and sz and ean:
+                k = (sc.lower(), col.lower(), sz.lower())
+                if k not in suggested_map:
+                    suggested_map[k] = {"style_code": sc, "color": col, "size": sz, "ean_code": ean}
+
+    if style_ids:
+        sku_eans = await db.sku_ean_codes.find({"style_id": {"$in": style_ids}}).to_list(2000)
+        for se in sku_eans:
+            sc = style_id_to_code.get(str(se.get("style_id") or ""), "").strip()
+            col = str(se.get("color") or "").strip()
+            sz = str(se.get("size") or "").strip()
+            ean = str(se.get("ean_code") or "").strip()
+            if sc and sz and ean:
+                k = (sc.lower(), col.lower(), sz.lower())
+                if k not in suggested_map:
+                    suggested_map[k] = {"style_code": sc, "color": col, "size": sz, "ean_code": ean}
+
     return {
         "ok": True,
         "po_id": po_id,
@@ -517,6 +607,7 @@ async def list_po_ean_codes(po_id: str, request: Request):
         "client": po.get("client"),
         "count": len(docs),
         "items": [stringify(d) for d in docs],
+        "suggested_eans": list(suggested_map.values()),
     }
 
 

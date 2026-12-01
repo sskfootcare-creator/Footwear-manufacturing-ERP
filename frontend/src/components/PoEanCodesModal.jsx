@@ -16,6 +16,7 @@ import {
   X,
   SlidersHorizontal,
   ArrowRight,
+  Plus,
 } from "lucide-react";
 
 export default function PoEanCodesModal({ po, isOpen, onClose, onUpdated }) {
@@ -36,6 +37,13 @@ export default function PoEanCodesModal({ po, isOpen, onClose, onUpdated }) {
   const [importResult, setImportResult] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
+
+  // Manual Entry state
+  const [manualRows, setManualRows] = useState([]);
+  const [manualOverwrite, setManualOverwrite] = useState(true);
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualSuccessMsg, setManualSuccessMsg] = useState("");
+  const [suggestedEans, setSuggestedEans] = useState([]);
 
   // Column Mapping Step state
   const [isMappingMode, setIsMappingMode] = useState(false);
@@ -66,11 +74,131 @@ export default function PoEanCodesModal({ po, isOpen, onClose, onUpdated }) {
     setLoading(true);
     try {
       const res = await http.get(`/pos/${po.id}/ean-codes`);
-      setExistingEans(res.data?.items || []);
+      const items = res.data?.items || [];
+      const suggested = res.data?.suggested_eans || [];
+      setExistingEans(items);
+      setSuggestedEans(suggested);
+      buildManualRowsFromPo(items, suggested);
     } catch (err) {
       console.error("Failed to load PO EAN codes:", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const buildManualRowsFromPo = (eansList = existingEans, suggestedList = suggestedEans) => {
+    const existingMap = {};
+    (eansList || []).forEach((e) => {
+      const k = `${(e.style_code || "").trim().toLowerCase()}|${(e.color || "").trim().toLowerCase()}|${String(e.size || "").trim().toLowerCase()}`;
+      existingMap[k] = e.ean_code || "";
+    });
+    const suggestedMap = {};
+    const suggestedByStyleColor = {};
+    (suggestedList || []).forEach((e) => {
+      const sc = (e.style_code || "").trim().toLowerCase();
+      const col = (e.color || "").trim().toLowerCase();
+      const sz = String(e.size || "").trim().toLowerCase();
+      const k = `${sc}|${col}|${sz}`;
+      if (!suggestedMap[k]) suggestedMap[k] = e.ean_code || "";
+      const scKey = `${sc}|${col}`;
+      if (!suggestedByStyleColor[scKey]) suggestedByStyleColor[scKey] = [];
+      suggestedByStyleColor[scKey].push(e);
+    });
+
+    const poLines = po?.line_items || po?.items || [];
+    const seen = new Set();
+    const rows = [];
+
+    const pushRow = (sc, col, sz) => {
+      const k = `${sc.toLowerCase()}|${col.toLowerCase()}|${sz.toLowerCase()}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      const fallbackColorKey = `${sc.toLowerCase()}||${sz.toLowerCase()}`;
+      rows.push({
+        style_code: sc,
+        color: col,
+        size: sz,
+        ean_code: existingMap[k] || suggestedMap[k] || suggestedMap[fallbackColorKey] || "",
+      });
+    };
+
+    poLines.forEach((li) => {
+      const sc = String(li.style_code || li.code || li.external_sku || "").trim();
+      const col = String(li.color || "").trim();
+      if (!sc) return;
+
+      if (li.sizes && typeof li.sizes === "object" && !Array.isArray(li.sizes)) {
+        const sizeKeys = Object.keys(li.sizes).filter((s) => Number(li.sizes[s]) > 0 || li.sizes[s] !== undefined);
+        if (sizeKeys.length > 0) {
+          sizeKeys.forEach((sz) => pushRow(sc, col, String(sz).trim()));
+          return;
+        }
+      }
+      if (Array.isArray(li.sizes) && li.sizes.length > 0) {
+        li.sizes.forEach((sz) => pushRow(sc, col, String(sz).trim()));
+        return;
+      }
+
+      const sz = String(li.size || "").trim();
+      if (sz) {
+        pushRow(sc, col, sz);
+      } else {
+        // If PO line has no size yet, check if mapped style already has size+EAN rows
+        const mappedForStyle = suggestedByStyleColor[`${sc.toLowerCase()}|${col.toLowerCase()}`]
+          || suggestedByStyleColor[`${sc.toLowerCase()}|`];
+        if (mappedForStyle && mappedForStyle.length > 0) {
+          mappedForStyle.forEach((m) => pushRow(sc, col || m.color || "", String(m.size || "").trim()));
+        } else {
+          pushRow(sc, col, "");
+        }
+      }
+    });
+
+    if (rows.length === 0) {
+      rows.push({ style_code: "", color: "", size: "", ean_code: "" });
+    }
+    setManualRows(rows);
+  };
+
+  const handleSaveManualEans = async () => {
+    if (!po?.id) return;
+    const validItems = manualRows
+      .map((r) => ({
+        style_code: (r.style_code || "").trim(),
+        color: (r.color || "").trim(),
+        size: String(r.size || "").trim(),
+        ean_code: (r.ean_code || "").trim(),
+      }))
+      .filter((r) => r.style_code && r.size && r.ean_code);
+
+    if (validItems.length === 0) {
+      setErrorMsg("Please enter at least one row with Style Code, Size, and EAN / Barcode.");
+      return;
+    }
+
+    setManualSaving(true);
+    setErrorMsg("");
+    setManualSuccessMsg("");
+    try {
+      const res = await http.post(`/pos/${po.id}/ean-codes/import`, {
+        po_id: po.id,
+        items: validItems,
+        overwrite_existing: manualOverwrite,
+      });
+      const data = res.data || {};
+      if (data.unmatched_count > 0 && data.imported === 0) {
+        const firstReason = data.unmatched_rows?.[0]?.reason || "Style/color/size does not match PO line items.";
+        setErrorMsg(firstReason);
+        return;
+      }
+      await loadExistingEans();
+      if (onUpdated) onUpdated();
+      setManualSuccessMsg(`Saved ${data.imported || validItems.length} EAN barcode(s).`);
+      setActiveTab("current");
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.detail || err?.message || "Failed to save manual EAN codes");
+    } finally {
+      setManualSaving(false);
     }
   };
 
@@ -465,6 +593,22 @@ export default function PoEanCodesModal({ po, isOpen, onClose, onUpdated }) {
               <Upload className="w-3.5 h-3.5" />
               Upload & Import Sheet
             </button>
+            <button
+              onClick={() => {
+                setErrorMsg("");
+                buildManualRowsFromPo(existingEans, suggestedEans);
+                setActiveTab("manual");
+              }}
+              data-testid="tab-manual-eans"
+              className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors border-b-2 -mb-px ${
+                activeTab === "manual"
+                  ? "border-[#0D9488] text-[#0D9488]"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Manually
+            </button>
           </div>
 
           {errorMsg && (
@@ -508,13 +652,25 @@ export default function PoEanCodesModal({ po, isOpen, onClose, onUpdated }) {
                   <p className="text-xs">
                     Client barcode sheet has not been imported for PO {po?.po_number}.
                   </p>
-                  <BtnPrimary
-                    onClick={() => setActiveTab("upload")}
-                    data-testid="goto-upload-btn"
-                    className="text-xs"
-                  >
-                    <Upload className="w-3.5 h-3.5 mr-1 inline" /> Import Barcodes Now
-                  </BtnPrimary>
+                  <div className="flex items-center justify-center gap-2">
+                    <BtnPrimary
+                      onClick={() => setActiveTab("upload")}
+                      data-testid="goto-upload-btn"
+                      className="text-xs"
+                    >
+                      <Upload className="w-3.5 h-3.5 mr-1 inline" /> Import Barcodes Now
+                    </BtnPrimary>
+                    <BtnSecondary
+                      onClick={() => {
+                        buildManualRowsFromPo(existingEans, suggestedEans);
+                        setActiveTab("manual");
+                      }}
+                      data-testid="goto-manual-btn"
+                      className="text-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5 mr-1 inline" /> Add Manually
+                    </BtnSecondary>
+                  </div>
                 </div>
               ) : (
                 <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[480px] overflow-y-auto">
@@ -1098,6 +1254,147 @@ export default function PoEanCodesModal({ po, isOpen, onClose, onUpdated }) {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB 3: MANUAL ENTRY */}
+          {activeTab === "manual" && (
+            <div className="space-y-4" data-testid="po-ean-manual-container">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div className="text-xs text-slate-600">
+                  Enter or edit EAN / Barcode numbers directly for PO{" "}
+                  <strong className="font-mono text-slate-900">{po?.po_number}</strong> line items.
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualRows((prev) => [
+                        ...prev,
+                        { style_code: "", color: "", size: "", ean_code: "" },
+                      ])
+                    }
+                    className="px-2.5 py-1.5 text-xs font-bold border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 rounded flex items-center gap-1"
+                    data-testid="add-manual-ean-row-btn"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Row
+                  </button>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-[420px] overflow-y-auto">
+                <table className="w-full text-xs min-w-[580px]" data-testid="po-ean-manual-table">
+                  <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
+                    <tr className="text-left font-bold text-slate-600 uppercase tracking-wider text-[10px]">
+                      <th className="px-3 py-2">Style Code</th>
+                      <th className="px-3 py-2">Color</th>
+                      <th className="px-3 py-2 w-24">Size</th>
+                      <th className="px-3 py-2">EAN / Barcode *</th>
+                      <th className="px-2 py-2 w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono">
+                    {manualRows.map((row, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50">
+                        <td className="px-3 py-1.5">
+                          <input
+                            type="text"
+                            value={row.style_code}
+                            onChange={(e) =>
+                              setManualRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, style_code: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Style code"
+                            className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white focus:border-[#0D9488] focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5">
+                          <input
+                            type="text"
+                            value={row.color}
+                            onChange={(e) =>
+                              setManualRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, color: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Color"
+                            className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white focus:border-[#0D9488] focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5">
+                          <input
+                            type="text"
+                            value={row.size}
+                            onChange={(e) =>
+                              setManualRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, size: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Size"
+                            className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white focus:border-[#0D9488] focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5">
+                          <input
+                            type="text"
+                            value={row.ean_code}
+                            onChange={(e) =>
+                              setManualRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, ean_code: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Enter / scan EAN barcode..."
+                            data-testid={`manual-ean-input-${idx}`}
+                            className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white font-bold focus:border-[#0D9488] focus:outline-none"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setManualRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-slate-400 hover:text-red-600 p-1"
+                            title="Remove row"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={manualOverwrite}
+                    onChange={(e) => setManualOverwrite(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                  />
+                  <span>Overwrite existing EAN codes</span>
+                </label>
+
+                <BtnPrimary
+                  onClick={handleSaveManualEans}
+                  disabled={manualSaving}
+                  data-testid="save-manual-eans-btn"
+                  className="text-xs flex items-center gap-1.5"
+                >
+                  {manualSaving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Save EAN Codes
+                    </>
+                  )}
+                </BtnPrimary>
+              </div>
             </div>
           )}
         </div>
