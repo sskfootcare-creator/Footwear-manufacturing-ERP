@@ -194,8 +194,10 @@ def test_carton_packing_and_invoice_workflow(session):
     assert cartons[0]["box_number"] == 1
     assert cartons[0]["invoice_id"] == invoice_id
 
-    # 8. Delete the invoice and verify the carton status is reverted to "packed"
-    r = session.delete(f"{BASE_URL}/api/invoices/{invoice_id}")
+    # 8. Kanban invoice cannot be hard-deleted (400); cancel/void it and verify carton status reverts to "packed"
+    r_del = session.delete(f"{BASE_URL}/api/invoices/{invoice_id}")
+    assert r_del.status_code == 400, r_del.text
+    r = session.post(f"{BASE_URL}/api/invoices/{invoice_id}/void")
     assert r.status_code == 200, r.text
 
     r = session.get(f"{BASE_URL}/api/packing/cartons?job_id={job_id}")
@@ -328,8 +330,8 @@ def test_bulk_confirm_qc_pack_flow(session):
     for j in dispatched_jobs:
         assert j["stage"] == "dispatched"
 
-    # 11. Delete invoice
-    r = session.delete(f"{BASE_URL}/api/invoices/{invoice_id}")
+    # 11. Cancel/void Kanban invoice
+    r = session.post(f"{BASE_URL}/api/invoices/{invoice_id}/void")
     assert r.status_code == 200, r.text
 
     # 12. Verify jobs reverted to "qc_pack" stage
