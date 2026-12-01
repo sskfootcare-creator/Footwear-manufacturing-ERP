@@ -41,6 +41,8 @@ export default function Dashboard() {
   const [overdue, setOverdue] = useState([]);
   const [overdueInvoices, setOverdueInvoices] = useState([]);
   const [unmatchedStyles, setUnmatchedStyles] = useState([]);
+  const [poDeadlineAlerts, setPoDeadlineAlerts] = useState([]);
+  const [poAlertCounts, setPoAlertCounts] = useState(null);
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const userModules = useMemo(() => (Array.isArray(user?.modules) ? user.modules : []), [user]);
@@ -93,6 +95,14 @@ export default function Dashboard() {
     }
     if (isAdmin || userModules.includes("production")) {
       http.get("/production/unmatched-styles").then((r) => setUnmatchedStyles(r.data || [])).catch(() => {});
+    }
+    if (isAdmin || userModules.includes("orders_sales") || userModules.includes("production")) {
+      http.get("/pos/deadline-alerts")
+        .then((r) => {
+          setPoDeadlineAlerts(r.data?.alerts || []);
+          setPoAlertCounts(r.data?.counts || null);
+        })
+        .catch(() => {});
     }
     if (isAdmin || userModules.includes("daily_tasks")) {
       http.get("/daily-tasks", { params: { view: "today" } })
@@ -396,6 +406,104 @@ export default function Dashboard() {
               </div>
             </Card>
           </div>
+        )}
+
+        {/* ── PO EXPIRY & DELIVERY WATCHLIST ───────────────────────────── */}
+        {poDeadlineAlerts.length > 0 && (
+          <Card className="p-4 sm:p-5 border-l-4 border-rose-500" data-testid="dashboard-po-watchlist">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                  PO Delivery &amp; Expiry Watchlist ({poDeadlineAlerts.length})
+                </h2>
+                {poAlertCounts?.extension_action_required > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold uppercase animate-pulse">
+                    {poAlertCounts.extension_action_required} Need Client Extension
+                  </span>
+                )}
+              </div>
+              <Link
+                to="/pos?filter=alerts"
+                className="text-xs font-bold text-[#C27842] hover:underline"
+              >
+                Manage All in POs →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {poDeadlineAlerts.slice(0, 6).map((a) => (
+                <div
+                  key={a.po_id}
+                  className={`p-3 rounded-lg border text-xs space-y-1.5 ${
+                    a.tier === "expired" || a.extension_action_required
+                      ? "bg-rose-50/70 border-rose-300"
+                      : a.tier === "critical_today"
+                      ? "bg-red-50 border-red-300"
+                      : "bg-amber-50/70 border-amber-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-slate-900">{a.po_number}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        a.days_left < 0
+                          ? "bg-rose-600 text-white"
+                          : a.days_left === 0
+                          ? "bg-red-600 text-white animate-pulse"
+                          : a.days_left <= 3
+                          ? "bg-orange-600 text-white"
+                          : "bg-amber-200 text-amber-900"
+                      }`}
+                    >
+                      {a.days_left < 0
+                        ? `Expired ${Math.abs(a.days_left)}d`
+                        : a.days_left === 0
+                        ? "Due TODAY"
+                        : `${a.days_left}d left`}
+                    </span>
+                  </div>
+                  <div className="text-slate-600 truncate">{a.client_name} · Due {a.effective_due_date}</div>
+                  {a.risk_reason && (
+                    <div className="text-[10px] font-semibold text-rose-700">⚠ {a.risk_reason}</div>
+                  )}
+                  {a.extension_action_required && (
+                    <div className="text-[10px] font-extrabold text-rose-700 uppercase">
+                      🔔 Action: Contact client to get PO extended
+                    </div>
+                  )}
+                  {a.needs_extension_prompt && (
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <span className="text-[10px] font-bold text-slate-700">Needs extension?</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await http.post(`/pos/${a.po_id}/extension-response`, { needs_extension: true });
+                          const r = await http.get("/pos/deadline-alerts");
+                          setPoDeadlineAlerts(r.data?.alerts || []);
+                          setPoAlertCounts(r.data?.counts || null);
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded hover:bg-rose-700"
+                      >
+                        Yes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await http.post(`/pos/${a.po_id}/extension-response`, { needs_extension: false, snooze_days: 7 });
+                          const r = await http.get("/pos/deadline-alerts");
+                          setPoDeadlineAlerts(r.data?.alerts || []);
+                          setPoAlertCounts(r.data?.counts || null);
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-200 text-slate-800 rounded hover:bg-slate-300"
+                      >
+                        No
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Card>
         )}
 
         {/* ── PRIORITY 5: STAGE FUNNEL & INVENTORY / WORKFORCE HEALTH ───── */}

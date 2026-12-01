@@ -32,6 +32,13 @@ class POIn(BaseModel):
     client_state: Optional[str] = ""
     client_state_code: Optional[str] = ""
     delivery_date: Optional[str] = ""
+    expiry_date: Optional[str] = ""
+    extension_needed: Optional[bool] = None
+    extension_status: Optional[str] = ""
+    extension_requested_at: Optional[str] = ""
+    extension_requested_by: Optional[str] = ""
+    delay_reason: Optional[str] = ""
+    alert_snoozed_until: Optional[str] = ""
     payment_terms: Optional[str] = ""
     currency: str = "INR"
     line_items: List[POLineItem]
@@ -157,4 +164,12 @@ class GeneratePlanningVendorPOsIn(BaseModel):
     color: Optional[str] = ""
     expected_delivery_date: Optional[str] = ""
     notes: Optional[str] = ""
+
+
+class POExtensionResponseIn(BaseModel):
+    needs_extension: bool
+    delay_reason: Optional[str] = ""
+    new_delivery_date: Optional[str] = ""
+    new_expiry_date: Optional[str] = ""
+    snooze_days: Optional[int] = 0
     allocations: List[MaterialAllocationItem]

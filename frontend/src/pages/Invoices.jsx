@@ -45,6 +45,7 @@ import {
   Send,
   Paperclip,
   Edit3,
+  Hash,
 } from "lucide-react";
 
 const STATUS_COLOR = {
@@ -72,6 +73,8 @@ export default function Invoices() {
   const [grnFor, setGrnFor] = useState(null);
   const [paymentFor, setPaymentFor] = useState(null);
   const [deleteFor, setDeleteFor] = useState(null);
+  const [remapInv, setRemapInv] = useState(null);
+  const [remapSaving, setRemapSaving] = useState(false);
   const [showForecast, setShowForecast] = useState(true);
   const [bankAccounts, setBankAccounts] = useState([]);
   const [cashAccounts, setCashAccounts] = useState([]);
@@ -642,6 +645,21 @@ export default function Invoices() {
                           );
                         })()}
                         <button
+                          onClick={() =>
+                            setRemapInv({
+                              id: r.id,
+                              old_no: r.invoice_no,
+                              new_invoice_no: r.invoice_no,
+                              reason: "",
+                            })
+                          }
+                          className="text-slate-600 hover:text-[#C27842] p-1.5"
+                          title="Remap / Assign Invoice Number"
+                          data-testid={`inv-remap-${r.invoice_no}`}
+                        >
+                          <Hash className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => setDeleteFor(r)}
                           className="text-slate-600 hover:text-red-600 p-1.5"
                           title="Delete Invoice"
@@ -698,6 +716,69 @@ export default function Invoices() {
           </div>
         </Card>
       </div>
+
+      {remapInv && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" data-testid="remap-invoice-modal">
+          <div className="bg-white border-2 border-slate-900 rounded-xl shadow-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h3 className="font-bold text-sm text-slate-900">
+                Remap Invoice Number — {remapInv.old_no}
+              </h3>
+              <button onClick={() => setRemapInv(null)} className="text-slate-400 hover:text-slate-700">
+                ✕
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded text-amber-900">
+                Updates the invoice number across this Invoice, its Kanban Dispatch Record, Production Jobs, and GRNs without altering amounts or other invoices.
+              </div>
+              <Input
+                label="New Invoice Number"
+                value={remapInv.new_invoice_no}
+                onChange={(e) => setRemapInv((m) => ({ ...m, new_invoice_no: e.target.value.toUpperCase() }))}
+                placeholder="e.g. SSK26-27-060"
+                testId="remap-invoice-no-input"
+              />
+              <Input
+                label="Reason / Reference"
+                value={remapInv.reason}
+                onChange={(e) => setRemapInv((m) => ({ ...m, reason: e.target.value }))}
+                placeholder="e.g. Excel invoice SSK26-27-060 created for PO 2220012912"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <BtnSecondary onClick={() => setRemapInv(null)} disabled={remapSaving}>
+                Cancel
+              </BtnSecondary>
+              <BtnPrimary
+                disabled={remapSaving}
+                data-testid="confirm-remap-invoice-btn"
+                onClick={async () => {
+                  if (!remapInv.new_invoice_no.trim()) {
+                    alert("Please enter a new invoice number");
+                    return;
+                  }
+                  try {
+                    setRemapSaving(true);
+                    await http.post(`/invoices/${remapInv.id}/remap-number`, {
+                      new_invoice_no: remapInv.new_invoice_no.trim(),
+                      reason: remapInv.reason.trim(),
+                    });
+                    setRemapInv(null);
+                    await load();
+                  } catch (err) {
+                    alert(err?.response?.data?.detail || "Failed to remap invoice number");
+                  } finally {
+                    setRemapSaving(false);
+                  }
+                }}
+              >
+                {remapSaving ? "Updating..." : "Update Invoice #"}
+              </BtnPrimary>
+            </div>
+          </div>
+        </div>
+      )}
 
       {view && (
         <InvoiceDetailModal

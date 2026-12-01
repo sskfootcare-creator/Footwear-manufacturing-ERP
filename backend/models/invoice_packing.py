@@ -10,7 +10,13 @@ class InvoiceGenerate(BaseModel):
     transport_mode: Optional[str] = ""
     vehicle_no: Optional[str] = ""
     supply_date: Optional[str] = ""
+    invoice_no: Optional[str] = None
     idempotency_key: Optional[str] = None
+
+
+class InvoiceRemapNumberIn(BaseModel):
+    new_invoice_no: str
+    reason: Optional[str] = ""
 
 
 class DispatchCreate(BaseModel):

@@ -653,6 +653,9 @@ function NotificationBell({ userRole }) {
   const fetchNotifs = useCallback(async () => {
     if (!canSee) return;
     try {
+      if (["admin", "manager", "production", "sales"].includes(userRole)) {
+        http.get("/pos/deadline-alerts").catch(() => {});
+      }
       const { data } = await http.get("/notifications?unread_only=true");
       const list = data || [];
       if (!initializedRef.current) {
@@ -667,15 +670,16 @@ function NotificationBell({ userRole }) {
           setToastNotif(latest);
           setTimeout(() => setToastNotif(null), 5000);
           if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-            const title = latest.type === "daily_task" ? (latest.title || "New Task Notification") : "Pickup Alert";
-            const body = latest.type === "daily_task" ? (latest.message || "") : `${latest.style_code} ready`;
+            const isMsgType = ["daily_task", "po_deadline", "po_extension_alert"].includes(latest.type);
+            const title = isMsgType ? (latest.title || "ERP Alert") : "Pickup Alert";
+            const body = isMsgType ? (latest.message || "") : `${latest.style_code} ready`;
             new Notification(title, { body });
           }
         }
       }
       setNotifs(list);
     } catch { /* silently ignore */ }
-  }, [canSee]);
+  }, [canSee, userRole]);
 
   useEffect(() => {
     fetchNotifs();
@@ -720,7 +724,13 @@ function NotificationBell({ userRole }) {
     markRead(n.id);
     setOpen(false);
     setToastNotif(null);
-    navigate(n.type === "daily_task" ? (n.link || "/daily-tasks") : "/production");
+    if (n.type === "po_deadline" || n.type === "po_extension_alert") {
+      navigate(n.link || "/pos?filter=alerts");
+    } else if (n.type === "daily_task") {
+      navigate(n.link || "/daily-tasks");
+    } else {
+      navigate("/production");
+    }
   };
 
   if (!canSee) return null;
@@ -784,11 +794,19 @@ function NotificationBell({ userRole }) {
                 className="w-full text-left px-4 py-3 hover:bg-slate-800/60 border-b border-slate-800/60 transition-colors last:border-0"
               >
                 <div className="flex items-start gap-3">
-                  <div className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${n.type === "daily_task" ? "bg-[#C27842]" : "bg-amber-400"}`} />
+                  <div className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${
+                    n.type === "po_extension_alert" || (n.type === "po_deadline" && (n.title || "").includes("EXPIRED"))
+                      ? "bg-rose-500 animate-pulse"
+                      : n.type === "po_deadline"
+                      ? "bg-amber-400"
+                      : n.type === "daily_task"
+                      ? "bg-[#C27842]"
+                      : "bg-amber-400"
+                  }`} />
                   <div className="min-w-0 flex-1">
-                    {n.type === "daily_task" ? (
+                    {(n.type === "daily_task" || n.type === "po_deadline" || n.type === "po_extension_alert") ? (
                       <>
-                        <div className="text-sm font-bold text-white truncate">{n.title || "Task Update"}</div>
+                        <div className="text-sm font-bold text-white truncate">{n.title || "Notification"}</div>
                         <div className="text-xs text-slate-300 mt-0.5 line-clamp-2">{n.message}</div>
                         <div className="text-[10px] text-slate-500 mt-0.5">
                           {n.created_at ? new Date(n.created_at).toLocaleString("en-IN", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }) : ""}
@@ -828,10 +846,10 @@ function NotificationBell({ userRole }) {
           className="fixed bottom-5 right-5 z-50 max-w-xs bg-[#0F172A] text-white border border-[#C27842] rounded-xl px-4 py-3 shadow-2xl cursor-pointer animate-bounce"
         >
           <div className="text-xs font-bold text-[#C27842]">
-            🔔 {toastNotif.type === "daily_task" ? (toastNotif.title || "New Task") : "Pickup Ready"}
+            🔔 {["daily_task", "po_deadline", "po_extension_alert"].includes(toastNotif.type) ? (toastNotif.title || "ERP Alert") : "Pickup Ready"}
           </div>
           <div className="text-xs text-slate-200 mt-0.5 line-clamp-2">
-            {toastNotif.type === "daily_task" ? toastNotif.message : `${toastNotif.style_code} ready`}
+            {["daily_task", "po_deadline", "po_extension_alert"].includes(toastNotif.type) ? toastNotif.message : `${toastNotif.style_code} ready`}
           </div>
         </div>
       )}
@@ -917,6 +935,77 @@ function MobileTopBar({ user, workspace, onSwitch, onLogout }) {
 /* ─────────────────────────────────────────────────────────────────────────────
    ROOT COMPONENT
    ───────────────────────────────────────────────────────────────────────────── */
+function PoDeadlineAlarmBar({ userRole }) {
+  const [summary, setSummary] = useState(null);
+  const [dismissed, setDismissed] = useState(false);
+  const navigate = useNavigate();
+
+  const canSee = ["admin", "manager", "production", "sales"].includes(userRole);
+
+  useEffect(() => {
+    if (!canSee) return;
+    let mounted = true;
+    const load = async () => {
+      try {
+        const { data } = await http.get("/pos/deadline-alerts");
+        if (mounted && data?.counts) setSummary(data);
+      } catch { /* ignore */ }
+    };
+    load();
+    const iv = setInterval(load, 120_000);
+    return () => { mounted = false; clearInterval(iv); };
+  }, [canSee]);
+
+  if (!canSee || dismissed || !summary || !summary.counts || summary.counts.total === 0) return null;
+
+  const c = summary.counts;
+  const isCritical = c.expired > 0 || c.critical_today > 0 || c.extension_action_required > 0;
+  const parts = [];
+  if (c.expired > 0) parts.push(`${c.expired} Expired/Overdue`);
+  if (c.critical_today > 0) parts.push(`${c.critical_today} Due Today`);
+  if (c.extension_action_required > 0) parts.push(`${c.extension_action_required} Need Client Extension`);
+  if (c.urgent_3d > 0) parts.push(`${c.urgent_3d} Due ≤3d`);
+  if (c.warning_7d > 0) parts.push(`${c.warning_7d} Due ≤7d`);
+
+  return (
+    <div
+      data-testid="po-deadline-alarm-bar"
+      className={`w-full border-b px-4 py-2 print:hidden no-print ${
+        isCritical
+          ? "bg-rose-950 text-rose-100 border-rose-700"
+          : "bg-amber-950 text-amber-100 border-amber-700"
+      }`}
+    >
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <AlertOctagon className={`w-4 h-4 shrink-0 ${isCritical ? "text-rose-400 animate-pulse" : "text-amber-400"}`} />
+          <span className="font-bold uppercase tracking-wider">
+            {isCritical ? "PO EXPIRY / DELIVERY ALARM:" : "PO 7-DAY DEADLINE WATCH:"}
+          </span>
+          <span className="font-mono">{parts.join(" · ")}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate("/pos?filter=alerts")}
+            className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold uppercase tracking-wider text-[11px] transition-colors"
+            data-testid="alarm-view-pos-btn"
+          >
+            Review &amp; Extend POs →
+          </button>
+          <button
+            onClick={() => setDismissed(true)}
+            className="p-1 rounded hover:bg-white/15 text-white/70 hover:text-white"
+            title="Dismiss alarm"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 export default function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -976,6 +1065,7 @@ export default function AppShell() {
         data-testid="main-content"
       >
         <AlertBanner />
+        <PoDeadlineAlarmBar userRole={user?.role} />
         <Outlet key={workspace} context={{ workspace }} />
       </main>
 

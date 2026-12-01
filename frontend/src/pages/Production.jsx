@@ -2164,13 +2164,45 @@ function ColorGroupCard(props) {
                 <span className="text-slate-700 font-medium">{group.po_date}</span>
               </div>
             )}
-            {group.delivery_date && (
-              <div className="flex items-center gap-1 font-mono">
-                <Truck className="w-3 h-3 text-[#C27842]" />
-                <span className="text-slate-400 uppercase font-semibold text-[9px]">Deliver:</span>
-                <span className="text-slate-800 font-bold">{group.delivery_date}</span>
-              </div>
-            )}
+            {group.delivery_date && (() => {
+              let daysLeft = null;
+              const raw = String(group.delivery_date).trim();
+              let dt = null;
+              if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+                dt = new Date(raw.slice(0, 10) + "T00:00:00");
+              } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) {
+                const [dd, mm, yyyy] = raw.split("/");
+                dt = new Date(`${yyyy}-${mm}-${dd}T00:00:00`);
+              }
+              if (dt && !isNaN(dt.getTime())) {
+                const nowD = new Date();
+                nowD.setHours(0, 0, 0, 0);
+                daysLeft = Math.round((dt.getTime() - nowD.getTime()) / 86400000);
+              }
+              const isOpen = group.stage !== "dispatched";
+              return (
+                <div className="flex items-center gap-1.5 font-mono flex-wrap">
+                  <Truck className="w-3 h-3 text-[#C27842]" />
+                  <span className="text-slate-400 uppercase font-semibold text-[9px]">Deliver:</span>
+                  <span className="text-slate-800 font-bold">{group.delivery_date}</span>
+                  {isOpen && daysLeft !== null && daysLeft <= 7 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                        daysLeft < 0
+                          ? "bg-rose-600 text-white"
+                          : daysLeft === 0
+                          ? "bg-red-600 text-white animate-pulse"
+                          : daysLeft <= 3
+                          ? "bg-orange-500 text-white"
+                          : "bg-amber-200 text-amber-900"
+                      }`}
+                    >
+                      {daysLeft < 0 ? `Overdue ${Math.abs(daysLeft)}d` : daysLeft === 0 ? "Due TODAY" : `${daysLeft}d left`}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

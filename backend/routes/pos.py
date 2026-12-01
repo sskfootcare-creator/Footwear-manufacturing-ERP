@@ -20,7 +20,7 @@ from auth import get_current_user_factory, require_roles
 from models.orders import (
     POIn, POLineItem, ProductionStageUpdate, PRODUCTION_STAGES,
     ArchiveJobsRequest, ComponentStageUpdate, OutsideLabourWork,
-    SubTaskAssignment, ComponentBulkAssign,
+    SubTaskAssignment, ComponentBulkAssign, POExtensionResponseIn,
 )
 from models.materials import QuantityUpdate
 from models.components import ComponentUpdate
@@ -1716,6 +1716,160 @@ async def get_b2b_profitability(
 
 # ── Purchase Orders Endpoints ────────────────────────────────────────────────
 
+def _parse_iso_date(val: Optional[str]):
+    if not val:
+        return None
+    s = str(val).strip()[:10]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+def _evaluate_po_deadline(po: dict, po_jobs: List[dict], today_date) -> Optional[dict]:
+    """Compute PO expiry/delivery SLA tier, predictive delay risk, and extension prompt state."""
+    if po.get("is_completed"):
+        return None
+    deliv_dt = _parse_iso_date(po.get("delivery_date"))
+    exp_dt = _parse_iso_date(po.get("expiry_date"))
+    candidates = [d for d in (deliv_dt, exp_dt) if d is not None]
+    if not candidates:
+        return None
+    effective_due = min(candidates)
+    due_source = "expiry_date" if (exp_dt is not None and exp_dt == effective_due) else "delivery_date"
+    days_left = (effective_due - today_date).days
+
+    # Check snooze (only hides warning/prompt, never hides expired or pending_extension)
+    snoozed_until = _parse_iso_date(po.get("alert_snoozed_until"))
+    is_snoozed = bool(snoozed_until and snoozed_until >= today_date and days_left > 0)
+
+    # Determine production stage progress for predictive risk
+    open_jobs = [j for j in (po_jobs or []) if j.get("stage") != "dispatched" and not j.get("archived")]
+    stages = [j.get("stage", "planning") for j in open_jobs]
+    early_stages = {"planning", "procurement", "cutting"}
+    late_stages = {"qc_pack", "dispatched"}
+
+    at_risk = False
+    risk_reason = ""
+    if open_jobs:
+        if days_left <= 7 and all(s in early_stages for s in stages):
+            at_risk = True
+            risk_reason = f"Behind schedule: jobs still in {', '.join(sorted(set(stages)))} with {days_left}d left"
+        elif days_left <= 3 and not any(s in late_stages for s in stages):
+            at_risk = True
+            risk_reason = f"High delay risk: no jobs in QC/Packing yet with {days_left}d left"
+
+    tier = None
+    if days_left < 0:
+        tier = "expired"
+    elif days_left == 0:
+        tier = "critical_today"
+    elif days_left <= 3:
+        tier = "urgent_3d"
+    elif days_left <= 7:
+        tier = "warning_7d"
+    elif at_risk:
+        tier = "at_risk"
+
+    ext_needed = po.get("extension_needed")
+    ext_status = po.get("extension_status") or ""
+    extension_action_required = bool(ext_needed is True and ext_status != "extended")
+    needs_extension_prompt = bool(
+        days_left <= 7 and ext_needed is None and ext_status not in ("extended", "not_needed") and not is_snoozed
+    )
+
+    if not tier and not extension_action_required:
+        return None
+
+    return {
+        "po_id": str(po.get("_id") or po.get("id") or ""),
+        "po_number": po.get("po_number", ""),
+        "client_name": po.get("client_name", ""),
+        "delivery_date": po.get("delivery_date", ""),
+        "expiry_date": po.get("expiry_date", ""),
+        "effective_due_date": effective_due.isoformat(),
+        "due_source": due_source,
+        "days_left": days_left,
+        "tier": tier or "warning_7d",
+        "at_risk": at_risk,
+        "risk_reason": risk_reason,
+        "is_snoozed": is_snoozed,
+        "extension_needed": ext_needed,
+        "extension_status": ext_status,
+        "extension_action_required": extension_action_required,
+        "needs_extension_prompt": needs_extension_prompt,
+        "delay_reason": po.get("delay_reason", ""),
+        "open_jobs_count": len(open_jobs),
+        "stages": sorted(set(stages)),
+    }
+
+
+async def _sync_po_deadline_notifications(db, alerts: List[dict]):
+    """Insert de-duplicated PO deadline & extension notifications once per PO/tier/day."""
+    if not alerts or not hasattr(db, "notifications") or db.notifications is None:
+        return
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        users = await db.users.find(
+            {"role": {"$in": ["admin", "manager", "production"]}, "active": {"$ne": False}},
+            {"_id": 1}
+        ).to_list(100)
+        user_ids = [str(u["_id"]) for u in users]
+        if not user_ids:
+            return
+
+        for a in alerts:
+            if a.get("is_snoozed") and not a.get("extension_action_required") and a.get("tier") != "expired":
+                continue
+            tier = a.get("tier")
+            notif_type = "po_extension_alert" if a.get("extension_action_required") else "po_deadline"
+            dedup_key = f"po_deadline:{a['po_id']}:{tier}:ext={a.get('extension_action_required')}:{today_str}"
+
+            existing = await db.notifications.find_one({"dedup_key": dedup_key})
+            if existing:
+                continue
+
+            po_num = a.get("po_number", "PO")
+            client = a.get("client_name", "")
+            dl = a.get("days_left", 0)
+            if a.get("extension_action_required"):
+                title = f"GET PO EXTENDED: {po_num}"
+                msg = f"PO {po_num} ({client}) needs extension — contact client to get delivery/expiry date extended."
+            elif dl < 0:
+                title = f"PO EXPIRED / OVERDUE: {po_num}"
+                msg = f"PO {po_num} ({client}) is overdue by {abs(dl)} day(s) (Due {a['effective_due_date']})."
+            elif dl == 0:
+                title = f"PO DUE TODAY: {po_num}"
+                msg = f"PO {po_num} ({client}) expires/delivers TODAY ({a['effective_due_date']}). Confirm dispatch or extend."
+            elif dl <= 3:
+                title = f"URGENT PO ({dl}d left): {po_num}"
+                msg = f"PO {po_num} ({client}) is due in {dl} day(s) ({a['effective_due_date']}). Does it need an extension?"
+            else:
+                title = f"7-Day PO Alert ({dl}d left): {po_num}"
+                msg = f"PO {po_num} ({client}) is due in {dl} day(s) ({a['effective_due_date']}). Review & confirm if extension is needed."
+
+            now_s = now_iso()
+            docs_to_insert = [
+                {
+                    "user_id": uid,
+                    "title": title,
+                    "message": msg,
+                    "type": notif_type,
+                    "link": "/pos?filter=alerts",
+                    "po_id": a["po_id"],
+                    "po_number": po_num,
+                    "dedup_key": dedup_key,
+                    "read": False,
+                    "created_at": now_s,
+                }
+                for uid in user_ids
+            ]
+            if docs_to_insert:
+                await db.notifications.insert_many(docs_to_insert)
+    except Exception as exc:
+        log.warning(f"Failed syncing PO deadline notifications: {exc}")
+
+
 @pos_router.get("/pos")
 async def list_pos(
     request: Request,
@@ -1728,6 +1882,15 @@ async def list_pos(
     docs = await db.pos.find({}).sort("created_at", -1).to_list(1000)
     await _attach_po_profitability(docs, db)
     await _attach_po_status(docs, db)
+    po_ids = [str(d["_id"]) for d in docs]
+    jobs_by_po = defaultdict(list)
+    if po_ids:
+        all_jobs = await db.production_jobs.find({"po_id": {"$in": po_ids}}, {"po_id": 1, "stage": 1, "archived": 1}).to_list(5000)
+        for j in all_jobs:
+            jobs_by_po[j.get("po_id")].append(j)
+    today_date = datetime.now(timezone.utc).date()
+    for d in docs:
+        d["deadline_alert"] = _evaluate_po_deadline(d, jobs_by_po.get(str(d["_id"]), []), today_date)
     if status == "completed":
         docs = [d for d in docs if d.get("is_completed")]
     elif status == "active":
@@ -1735,6 +1898,117 @@ async def list_pos(
     if fundable_only:
         docs = [d for d in docs if d.get("is_fundable_stage")]
     return [stringify(d) for d in docs]
+
+
+@pos_router.get("/pos/deadline-alerts")
+async def get_po_deadline_alerts(request: Request):
+    """Return active PO expiry / delayed delivery alerts (including 7-day prior & extension prompts) and sync notifications."""
+    u = await _get_user(request)
+    require_roles("admin", "manager", "sales", "production")(u)
+    db = get_db()
+    docs = await db.pos.find({}).sort("delivery_date", 1).to_list(1000)
+    await _attach_po_status(docs, db)
+    po_ids = [str(d["_id"]) for d in docs if not d.get("is_completed")]
+    jobs_by_po = defaultdict(list)
+    if po_ids:
+        all_jobs = await db.production_jobs.find({"po_id": {"$in": po_ids}}, {"po_id": 1, "stage": 1, "archived": 1}).to_list(5000)
+        for j in all_jobs:
+            jobs_by_po[j.get("po_id")].append(j)
+
+    today_date = datetime.now(timezone.utc).date()
+    alerts = []
+    for d in docs:
+        alert = _evaluate_po_deadline(d, jobs_by_po.get(str(d["_id"]), []), today_date)
+        if alert:
+            alerts.append(alert)
+
+    alerts.sort(key=lambda x: (0 if x.get("extension_action_required") else 1, x.get("days_left", 999)))
+    await _sync_po_deadline_notifications(db, alerts)
+
+    counts = {
+        "expired": sum(1 for a in alerts if a["tier"] == "expired"),
+        "critical_today": sum(1 for a in alerts if a["tier"] == "critical_today"),
+        "urgent_3d": sum(1 for a in alerts if a["tier"] == "urgent_3d"),
+        "warning_7d": sum(1 for a in alerts if a["tier"] == "warning_7d"),
+        "at_risk": sum(1 for a in alerts if a["at_risk"]),
+        "extension_action_required": sum(1 for a in alerts if a["extension_action_required"]),
+        "needs_extension_prompt": sum(1 for a in alerts if a["needs_extension_prompt"]),
+        "total": len(alerts),
+    }
+    return {"ok": True, "counts": counts, "alerts": alerts}
+
+
+@pos_router.post("/pos/{pid}/extension-response")
+async def respond_po_extension(pid: str, payload: POExtensionResponseIn, request: Request):
+    """Record whether a PO needs a delivery/expiry extension, trigger client-extension alert if Yes, or update extended date."""
+    u = await _get_user(request)
+    require_roles("admin", "manager", "sales", "production")(u)
+    db = get_db()
+    po = await db.pos.find_one({"_id": oid(pid)})
+    if not po:
+        raise HTTPException(404, "Purchase Order not found")
+
+    now_s = now_iso()
+    updates: Dict[str, Any] = {"updated_at": now_s}
+    if payload.delay_reason is not None:
+        updates["delay_reason"] = payload.delay_reason.strip()
+
+    has_new_date = bool((payload.new_delivery_date or "").strip() or (payload.new_expiry_date or "").strip())
+    if has_new_date:
+        if (payload.new_delivery_date or "").strip():
+            updates["delivery_date"] = payload.new_delivery_date.strip()
+            await db.production_jobs.update_many(
+                {"po_id": pid, "stage": {"$ne": "dispatched"}},
+                {"$set": {"delivery_date": payload.new_delivery_date.strip(), "updated_at": now_s}},
+            )
+        if (payload.new_expiry_date or "").strip():
+            updates["expiry_date"] = payload.new_expiry_date.strip()
+        updates["extension_needed"] = False
+        updates["extension_status"] = "extended"
+        updates["alert_snoozed_until"] = ""
+    elif payload.needs_extension:
+        updates["extension_needed"] = True
+        updates["extension_status"] = "pending_extension"
+        updates["extension_requested_at"] = now_s
+        updates["extension_requested_by"] = u.get("email", "")
+        # Immediately notify admin/manager/sales/production to get the PO extended
+        try:
+            users = await db.users.find(
+                {"role": {"$in": ["admin", "manager", "production", "sales"]}, "active": {"$ne": False}},
+                {"_id": 1},
+            ).to_list(100)
+            po_num = po.get("po_number", "")
+            client = po.get("client_name", "")
+            notifs = [
+                {
+                    "user_id": str(usr["_id"]),
+                    "title": f"GET PO EXTENDED: {po_num}",
+                    "message": f"PO {po_num} ({client}) marked as needing extension by {u.get('email', 'user')}. Contact client to extend delivery/expiry date.",
+                    "type": "po_extension_alert",
+                    "link": "/pos?filter=alerts",
+                    "po_id": pid,
+                    "po_number": po_num,
+                    "read": False,
+                    "created_at": now_s,
+                }
+                for usr in users
+            ]
+            if notifs and hasattr(db, "notifications") and db.notifications is not None:
+                await db.notifications.insert_many(notifs)
+        except Exception as exc:
+            log.warning(f"Failed creating extension alert notification: {exc}")
+    else:
+        updates["extension_needed"] = False
+        updates["extension_status"] = "not_needed"
+        if payload.snooze_days and payload.snooze_days > 0:
+            updates["alert_snoozed_until"] = (datetime.now(timezone.utc).date() + timedelta(days=payload.snooze_days)).isoformat()
+
+    await db.pos.update_one({"_id": oid(pid)}, {"$set": updates})
+    updated_po = await db.pos.find_one({"_id": oid(pid)})
+    await _attach_po_status([updated_po], db)
+    jobs = await db.production_jobs.find({"po_id": pid}, {"po_id": 1, "stage": 1, "archived": 1}).to_list(500)
+    updated_po["deadline_alert"] = _evaluate_po_deadline(updated_po, jobs, datetime.now(timezone.utc).date())
+    return {"ok": True, "po": stringify(updated_po)}
 
 
 @pos_router.get("/pos/export")

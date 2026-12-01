@@ -317,11 +317,11 @@ async def next_invoice_no(db=None) -> str:
     min_seq = 16 if fy_label == "26-27" else 1
     counter_id = f"invoice_{fy_label}"
 
-    # Find the lowest unused sequence >= min_seq (reuses voided/deleted numbers)
+    # Strictly monotonic forward-only sequence: max(used_seqs) + 1 (never backfill old deleted gaps)
     used_seqs = await _get_active_invoice_seqs(fy_label, db=db)
-    seq = min_seq
-    while seq in used_seqs:
-        seq += 1
+    seq = max(used_seqs) + 1 if used_seqs else min_seq
+    if seq < min_seq:
+        seq = min_seq
 
     # Keep counter doc synchronized
     counters_coll = getattr(db, "counters", None)
@@ -1492,7 +1492,14 @@ async def invoice_for_jobs(payload: InvoiceGenerate, request: Request):
                 )
 
     po, line_items = await _generate_invoice_payload(po, payload.job_ids, db=db)
-    invoice_no = await next_invoice_no(db=db)
+    custom_inv_no = (payload.invoice_no or "").strip()
+    if custom_inv_no:
+        dup = await db.invoices.find_one({"invoice_no": custom_inv_no, "status": {"$ne": "cancelled"}})
+        if dup:
+            raise HTTPException(409, f"Invoice number '{custom_inv_no}' already exists")
+        invoice_no = custom_inv_no
+    else:
+        invoice_no = await next_invoice_no(db=db)
     invoice_date = datetime.now().strftime("%d/%m/%Y")
     pdf_bytes = build_invoice(
         po, invoice_no, invoice_date,
@@ -2154,6 +2161,68 @@ async def delete_invoice(id: str, request: Request):
 
     return {"ok": True, "status": "voided", "invoice_no": inv.get("invoice_no")}
 
+
+
+@invoice_packing_router.post("/invoices/{id}/remap-number")
+async def remap_invoice_number(id: str, request: Request):
+    """Admin-only: Remap an invoice's invoice_no (e.g. SSK26-27-019 -> SSK26-27-060) across invoice, dispatch_records, production_jobs & GRNs."""
+    u = await _get_user(request)
+    require_roles("admin", "manager")(u)
+    db = _get_db(request)
+    body = await request.json()
+    new_no = str(body.get("new_invoice_no") or "").strip().upper()
+    reason = str(body.get("reason") or "").strip()
+    if not new_no:
+        raise HTTPException(400, "new_invoice_no is required")
+
+    inv = await db.invoices.find_one({"_id": oid(id)})
+    if not inv:
+        raise HTTPException(404, "Invoice not found")
+
+    old_no = str(inv.get("invoice_no") or "").strip()
+    if old_no == new_no:
+        return {"ok": True, "invoice_no": new_no, "message": "Invoice number unchanged"}
+
+    dup = await db.invoices.find_one({"invoice_no": new_no, "_id": {"$ne": oid(id)}, "status": {"$ne": "cancelled"}})
+    if dup:
+        raise HTTPException(409, f"Invoice number '{new_no}' is already assigned to another active invoice")
+
+    now_s = now_iso()
+    await db.invoices.update_one(
+        {"_id": oid(id)},
+        {"$set": {
+            "invoice_no": new_no,
+            "remapped_from": old_no,
+            "remap_reason": reason or "Manual invoice number alignment",
+            "remapped_at": now_s,
+            "remapped_by": u.get("email", ""),
+            "updated_at": now_s,
+        }},
+    )
+
+    job_ids = inv.get("job_ids") or []
+    dr_or = [{"invoice_id": id}, {"invoice_no": old_no}]
+    if job_ids:
+        dr_or.append({"job_ids": {"$in": job_ids}})
+    await db.dispatch_records.update_many(
+        {"$or": dr_or},
+        {"$set": {"invoice_no": new_no, "updated_at": now_s}},
+    )
+
+    if job_ids:
+        job_oids = [oid(j) for j in job_ids if ObjectId.is_valid(str(j))]
+        if job_oids:
+            await db.production_jobs.update_many(
+                {"_id": {"$in": job_oids}},
+                {"$set": {"invoice_no": new_no, "updated_at": now_s}},
+            )
+
+    await db.grns.update_many(
+        {"$or": [{"invoice_id": id}, {"invoice_no": old_no}]},
+        {"$set": {"invoice_no": new_no, "updated_at": now_s}},
+    )
+
+    return {"ok": True, "old_invoice_no": old_no, "new_invoice_no": new_no}
 
 
 @invoice_packing_router.post("/invoices/{id}/void")
