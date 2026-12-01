@@ -1099,10 +1099,10 @@ async def transfer_sample_to_style(
     from services.yield_nesting_service import STANDARD_FACTORY_PRESETS
     base_board_label = "Cellulose Board" if insole_spec.get("base_board") == "cellulose_board" else "Paper Shank Board"
     std_presets = sample_yield.get("standard_presets") or STANDARD_FACTORY_PRESETS
-    std_insole_preset = next((p for p in std_presets if "insole" in p.get("component_key", "")), None)
-    if std_insole_preset and std_insole_preset.get("consumption_per_pair"):
+    std_insole_preset = next((p for p in std_presets if "insole" in (p.get("component_key") or p.get("component") or "").lower()), None)
+    if std_insole_preset and (std_insole_preset.get("consumption_per_pair") or std_insole_preset.get("standard_consumption")):
         insole_qty = 1.0
-        insole_ypu = float(std_insole_preset.get("yield_per_unit") or 26.0)
+        insole_ypu = float(std_insole_preset.get("yield_per_unit") or std_insole_preset.get("standard_yield") or 26.0)
         insole_unit = std_insole_preset.get("consumption_unit", "sheet")
         insole_waste = 0.0
     else:
@@ -1111,12 +1111,14 @@ async def transfer_sample_to_style(
         insole_unit = "pair"
         insole_waste = 0.0
 
-    base_board_name = insole_spec.get("base_board_material_name") or base_board_label
+    base_board_mat_id = insole_spec.get("base_board_material_id") or (std_insole_preset.get("material_id") if std_insole_preset else "") or ""
+    base_board_name = insole_spec.get("base_board_material_name") or (std_insole_preset.get("material_name") if std_insole_preset else "") or base_board_label
+    base_board_code = insole_spec.get("base_board_material_code") or (std_insole_preset.get("material_code") if std_insole_preset else "") or ""
     bom_items.append({
         "line_id": os.urandom(4).hex(),
-        "material_id": insole_spec.get("base_board_material_id") or "",
+        "material_id": base_board_mat_id,
         "material_name": f"Insole Base ({base_board_name})",
-        "material_code": insole_spec.get("base_board_material_code") or "",
+        "material_code": base_board_code,
         "unit": insole_unit,
         "rate": 0.0,
         "quantity": insole_qty,
@@ -1128,18 +1130,29 @@ async def transfer_sample_to_style(
     })
 
     # 1E. Cushioning Foam
+    std_eva_preset = next((p for p in std_presets if any(k in (p.get("component_key") or p.get("component") or "").lower() for k in ("eva", "cushion"))), None)
     cushion_type = (insole_spec.get("cushioning_type") or "eva").upper()
-    thickness = insole_spec.get("cushioning_thickness_mm") or "3mm"
-    cushion_name = insole_spec.get("cushioning_material_name") or f"{cushion_type} {thickness}"
+    thickness = (insole_spec.get("cushioning_thickness_mm") or "").strip()
+    cushion_mat_id = insole_spec.get("cushioning_material_id") or (std_eva_preset.get("material_id") if std_eva_preset else "") or ""
+    cushion_name = insole_spec.get("cushioning_material_name") or (std_eva_preset.get("material_name") if std_eva_preset else "") or (f"{cushion_type} {thickness}".strip())
+    cushion_code = insole_spec.get("cushioning_material_code") or (std_eva_preset.get("material_code") if std_eva_preset else "") or ""
+    if std_eva_preset and (std_eva_preset.get("consumption_per_pair") or std_eva_preset.get("standard_consumption")):
+        cushion_qty = 1.0
+        cushion_ypu = float(std_eva_preset.get("yield_per_unit") or std_eva_preset.get("standard_yield") or 25.0)
+        cushion_unit = std_eva_preset.get("consumption_unit", "sheet")
+    else:
+        cushion_qty = float(yields.get("cushioning", 1.0))
+        cushion_ypu = 1.0
+        cushion_unit = "pair"
     bom_items.append({
         "line_id": os.urandom(4).hex(),
-        "material_id": insole_spec.get("cushioning_material_id") or "",
+        "material_id": cushion_mat_id,
         "material_name": f"Cushioning Foam ({cushion_name})",
-        "material_code": insole_spec.get("cushioning_material_code") or "",
-        "unit": "pair",
+        "material_code": cushion_code,
+        "unit": cushion_unit,
         "rate": 0.0,
-        "quantity": float(yields.get("cushioning", 1.0)),
-        "yield_per_unit": 1.0,
+        "quantity": cushion_qty,
+        "yield_per_unit": cushion_ypu,
         "waste_pct": 0.0,
         "section": "Insole",
         "component": "insole",
@@ -1147,11 +1160,21 @@ async def transfer_sample_to_style(
     })
 
     # 1F. Insole Covering (Socks / Bottom Covering - with standard preset support)
-    socks_label = insole_spec.get("socks_material_name") if insole_spec.get("socks_covering_type") == "custom" else f"Matching Socks ({upper_spec.get('upper_color_to_develop') or 'Upper Match'})"
-    std_socks_preset = next((p for p in std_presets if "socks" in p.get("component_key", "") or "bottom" in p.get("component_key", "")), None)
-    if std_socks_preset and std_socks_preset.get("consumption_per_pair"):
+    std_socks_preset = next((p for p in std_presets if any(k in (p.get("component_key") or p.get("component") or "").lower() for k in ("socks", "bottom", "covering"))), None)
+    upper_primary_mat_id = upper_spec.get("primary_material_id") or ((upper_spec.get("materials") or [{}])[0].get("material_id") if upper_spec.get("materials") else "")
+    upper_primary_mat_name = upper_spec.get("primary_material_name") or ((upper_spec.get("materials") or [{}])[0].get("material_name") if upper_spec.get("materials") else "")
+    upper_primary_mat_code = upper_spec.get("primary_material_code") or ((upper_spec.get("materials") or [{}])[0].get("material_code") if upper_spec.get("materials") else "")
+    if insole_spec.get("socks_covering_type") == "custom" or (std_socks_preset and std_socks_preset.get("material_id")):
+        socks_mat_id = insole_spec.get("socks_material_id") or (std_socks_preset.get("material_id") if std_socks_preset else "") or ""
+        socks_label = insole_spec.get("socks_material_name") or (std_socks_preset.get("material_name") if std_socks_preset else "") or "Socks Covering Material"
+        socks_mat_code = insole_spec.get("socks_material_code") or (std_socks_preset.get("material_code") if std_socks_preset else "") or ""
+    else:
+        socks_mat_id = insole_spec.get("socks_material_id") or upper_primary_mat_id or ""
+        socks_label = f"Matching Socks ({upper_primary_mat_name})" if upper_primary_mat_name else f"Matching Socks ({upper_spec.get('upper_color_to_develop') or 'Upper Match'})"
+        socks_mat_code = insole_spec.get("socks_material_code") or upper_primary_mat_code or ""
+    if std_socks_preset and (std_socks_preset.get("consumption_per_pair") or std_socks_preset.get("standard_consumption")):
         socks_qty = 1.0
-        socks_ypu = float(std_socks_preset.get("yield_per_unit") or 8.0)
+        socks_ypu = float(std_socks_preset.get("yield_per_unit") or std_socks_preset.get("standard_yield") or 8.0)
         socks_unit = std_socks_preset.get("consumption_unit", "meter")
         socks_waste = 0.0
     else:
@@ -1164,9 +1187,9 @@ async def transfer_sample_to_style(
 
     bom_items.append({
         "line_id": os.urandom(4).hex(),
-        "material_id": insole_spec.get("socks_material_id") or "",
+        "material_id": socks_mat_id,
         "material_name": socks_label or "Socks Covering Material",
-        "material_code": insole_spec.get("socks_material_code") or "",
+        "material_code": socks_mat_code,
         "unit": socks_unit,
         "rate": 0.0,
         "quantity": socks_qty,
@@ -1903,6 +1926,27 @@ async def calculate_sample_yield(
 
     yield_res["calculated_at"] = now_iso()
 
+    # Sync selected preset materials back to insole_spec so Tech Pack & Style Master stay aligned
+    updated_insole_spec = dict(sample.get("insole_spec") or {})
+    for p in (yield_res.get("standard_presets") or presets_input or []):
+        pkey = (p.get("component_key") or p.get("component") or "").lower()
+        p_mat_id = p.get("material_id")
+        p_mat_name = p.get("material_name")
+        p_mat_code = p.get("material_code")
+        if "insole" in pkey and p_mat_id:
+            updated_insole_spec["base_board_material_id"] = p_mat_id
+            updated_insole_spec["base_board_material_name"] = p_mat_name or ""
+            updated_insole_spec["base_board_material_code"] = p_mat_code or ""
+        elif ("socks" in pkey or "bottom" in pkey or "covering" in pkey) and p_mat_id:
+            updated_insole_spec["socks_covering_type"] = "custom"
+            updated_insole_spec["socks_material_id"] = p_mat_id
+            updated_insole_spec["socks_material_name"] = p_mat_name or ""
+            updated_insole_spec["socks_material_code"] = p_mat_code or ""
+        elif ("eva" in pkey or "cushion" in pkey) and p_mat_id:
+            updated_insole_spec["cushioning_material_id"] = p_mat_id
+            updated_insole_spec["cushioning_material_name"] = p_mat_name or ""
+            updated_insole_spec["cushioning_material_code"] = p_mat_code or ""
+
     # Save to sample document
     await db.samples.update_one(
         {"_id": oid(sid)},
@@ -1911,6 +1955,7 @@ async def calculate_sample_yield(
                 "pattern_pieces": pieces_data,
                 "standard_strips": yield_res.get("standard_strips", strips_data),
                 "yield_spec": yield_res,
+                "insole_spec": updated_insole_spec,
                 "updated_at": now_iso(),
             }
         }

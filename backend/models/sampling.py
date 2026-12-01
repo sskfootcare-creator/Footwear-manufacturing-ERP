@@ -225,7 +225,7 @@ class InsoleSpec(BaseModel):
     base_board: Literal["paper_board", "cellulose_board"] = "paper_board"
     shank_reinforced: bool = False
     cushioning_type: Literal["eva", "pu_foam", "both"] = "eva"
-    cushioning_thickness_mm: str = "3mm"
+    cushioning_thickness_mm: str = ""
     socks_covering_type: Literal["matching", "custom"] = "matching"
     socks_material_id: Optional[str] = None
     socks_material_name: Optional[str] = None

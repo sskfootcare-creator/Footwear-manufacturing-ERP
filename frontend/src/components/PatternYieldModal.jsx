@@ -334,11 +334,13 @@ export default function PatternYieldModal({
       prev.map((preset) => {
         const tp = techPackMap[preset.component];
         if (!tp) return preset;
+        const effectiveMatId = preset.material_id || tp.matId;
+        const effectiveMatName = preset.material_id ? (preset.material_name || tp.matName) : (tp.matName || preset.material_name);
         const foundMat =
-          materialsList.find((m) => tp.matId && (m.id === tp.matId || m._id === tp.matId)) ||
-          materialsList.find((m) => tp.matName && m.name?.toLowerCase() === tp.matName.toLowerCase());
+          materialsList.find((m) => effectiveMatId && (m.id === effectiveMatId || m._id === effectiveMatId)) ||
+          materialsList.find((m) => effectiveMatName && m.name?.toLowerCase() === effectiveMatName.toLowerCase());
 
-        const resolvedName = foundMat?.name || tp.matName || preset.material_name || "";
+        const resolvedName = foundMat?.name || effectiveMatName || "";
         let resolvedSpec = preset.sheet_spec;
         let resolvedType = preset.material_type;
         let resolvedYieldUnit = preset.yield_unit;
@@ -364,8 +366,9 @@ export default function PatternYieldModal({
 
         return {
           ...preset,
-          material_id: foundMat?.id || foundMat?._id || tp.matId || preset.material_id || null,
+          material_id: foundMat?.id || foundMat?._id || effectiveMatId || null,
           material_name: resolvedName,
+          material_code: foundMat?.code || preset.material_code || null,
           sheet_spec: preset.active ? resolvedSpec : (preset.sheet_spec || resolvedSpec),
           material_type: resolvedType,
           yield_unit: resolvedYieldUnit,
@@ -967,6 +970,10 @@ export default function PatternYieldModal({
 
   // Add a Standard Folded Lace or Unfolded Strip with Live 1-Meter Yield Calculation & Defined Material Dimensions
   const handleAddStandardStrip = () => {
+    if (!laceMaterialId) {
+      alert("Please select a Source Material from Material Master before adding a lace or strip.");
+      return;
+    }
     const isUnfolded = stripType === "unfolded";
     const foldedW = parseFloat(newStripFoldedWidthMm) || 8.0;
     const cutW = isUnfolded ? (parseFloat(unfoldedStripWidthMm) || 15.0) : (2.0 * foldedW);
@@ -1100,6 +1107,7 @@ export default function PatternYieldModal({
       if (res.data?.ok) {
         setYieldSpec(res.data.yield_spec);
         if (res.data.standard_strips) setStandardStrips(res.data.standard_strips);
+        if (res.data.yield_spec?.standard_presets) setFactoryPresets(res.data.yield_spec.standard_presets);
         if (onSaved) onSaved(res.data.sample);
       }
     } catch (err) {
@@ -1919,7 +1927,7 @@ export default function PatternYieldModal({
                         value={laceMaterialId}
                         onChange={(val) => handleSelectLaceMaterial(val)}
                         options={[
-                          { id: "", label: "-- Generic Roll Material --" },
+                          { id: "", label: "-- Select Material from Material Master --" },
                           ...materialsList.map((m) => ({
                             id: m.id || m._id,
                             label: `${m.code ? `[${m.code}] ` : ""}${m.name} (${m.category || "material"})${
@@ -2330,6 +2338,11 @@ export default function PatternYieldModal({
                       type="button"
                       disabled={savingPresets || calculating}
                       onClick={async () => {
+                        const missingPresets = factoryPresets.filter((p) => !p.material_id);
+                        if (missingPresets.length > 0) {
+                          alert(`Please select a Material from Material Master for:\n• ${missingPresets.map((p) => p.name).join("\n• ")}`);
+                          return;
+                        }
                         setSavingPresets(true);
                         setPresetsSavedMsg("");
                         await handleRecalculateYield(true);
@@ -2358,11 +2371,72 @@ export default function PatternYieldModal({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <span className="font-bold text-xs text-slate-900 block">{preset.name}</span>
-                          {preset.material_name && (
-                            <span className="inline-block mt-0.5 px-1.5 py-0.5 bg-blue-50 border border-blue-200 text-blue-900 text-[10px] font-mono font-bold truncate max-w-full">
-                              Tech Pack: {preset.material_name}
-                            </span>
-                          )}
+                          <div className="mt-1.5">
+                            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block mb-0.5">
+                              Material (Material Master)
+                            </label>
+                            <SearchableSelect
+                              value={preset.material_id || ""}
+                              onChange={(val) => {
+                                const foundMat = materialsList.find((m) => (m.id || m._id) === val);
+                                setFactoryPresets((prev) =>
+                                  prev.map((p, i) => {
+                                    if (i !== idx) return p;
+                                    if (!foundMat) {
+                                      return { ...p, material_id: null, material_name: "", material_code: null };
+                                    }
+                                    const u = foundMat.dimension_unit || "inch";
+                                    let resolvedSpec = p.sheet_spec;
+                                    let resolvedType = p.material_type;
+                                    let resolvedYieldUnit = p.yield_unit;
+                                    let resolvedConsUnit = p.consumption_unit;
+                                    if (foundMat.material_form === "sheet" && (foundMat.sheet_width || foundMat.sheet_height)) {
+                                      const w = foundMat.sheet_width || 40;
+                                      const h = foundMat.sheet_height || 60;
+                                      resolvedSpec = `${w} × ${h} ${u} Sheet`;
+                                      resolvedType = "sheet";
+                                      resolvedYieldUnit = "pairs / sheet";
+                                      resolvedConsUnit = "sheet";
+                                    } else if (foundMat.roll_width) {
+                                      const lenPart = foundMat.roll_length ? ` × ${foundMat.roll_length}m` : " Roll";
+                                      resolvedSpec = `${foundMat.roll_width} ${u}${lenPart}`;
+                                      resolvedType = "roll";
+                                      resolvedYieldUnit = "pairs / meter";
+                                      resolvedConsUnit = "meter";
+                                    }
+                                    return {
+                                      ...p,
+                                      material_id: foundMat.id || foundMat._id,
+                                      material_name: foundMat.name,
+                                      material_code: foundMat.code || null,
+                                      sheet_spec: resolvedSpec,
+                                      material_type: resolvedType,
+                                      yield_unit: resolvedYieldUnit,
+                                      consumption_unit: resolvedConsUnit,
+                                    };
+                                  })
+                                );
+                              }}
+                              options={[
+                                { id: "", label: "-- Select Material --" },
+                                ...materialsList.map((m) => ({
+                                  id: m.id || m._id,
+                                  label: `${m.code ? `[${m.code}] ` : ""}${m.name}${
+                                    m.material_form === "sheet"
+                                      ? ` (${m.sheet_width || 40}×${m.sheet_height || 60} ${m.dimension_unit || "in"} Sheet)`
+                                      : m.roll_width
+                                      ? ` (${m.roll_width}${m.dimension_unit || '"'} Roll)`
+                                      : ""
+                                  }`,
+                                })),
+                              ]}
+                              getKey={(o) => o.id}
+                              getLabel={(o) => o.label}
+                              placeholder={preset.material_name || "Type to search material..."}
+                              testId={`preset-material-select-${preset.component || idx}`}
+                              inputClassName="w-full border border-slate-300 !text-[11px] !py-1 !px-2 font-mono bg-white focus:border-slate-900 focus:outline-none"
+                            />
+                          </div>
                           {preset.active ? (
                             <span className="text-[10px] text-slate-500 font-mono block mt-0.5">{preset.sheet_spec}</span>
                           ) : (

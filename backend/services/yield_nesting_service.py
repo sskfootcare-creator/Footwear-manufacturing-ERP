@@ -44,7 +44,7 @@ STANDARD_FACTORY_PRESETS = [
     },
     {
         "component_key": "cushioning_eva_diecut",
-        "name": "Standard Die-Cut EVA Cushioning Foam (3mm/4mm)",
+        "name": "Standard Die-Cut EVA Cushioning Foam",
         "material_type": "sheet",
         "is_standard_preset": True,
         "consumption_per_pair": 0.040,   # 25 pairs per 40"x60" sheet
