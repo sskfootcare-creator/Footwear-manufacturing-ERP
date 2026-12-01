@@ -1498,7 +1498,11 @@ async def invoice_for_jobs(payload: InvoiceGenerate, request: Request):
     po, line_items = await _generate_invoice_payload(po, payload.job_ids, db=db)
     custom_inv_no = (payload.invoice_no or "").strip()
     if custom_inv_no:
-        dup = await db.invoices.find_one({"invoice_no": custom_inv_no, "status": {"$ne": "cancelled"}})
+        dup = await db.invoices.find_one({
+            "invoice_no": custom_inv_no,
+            "status": {"$nin": ["voided", "cancelled"]},
+            "active": {"$ne": False},
+        })
         if dup:
             raise HTTPException(409, f"Invoice number '{custom_inv_no}' already exists")
         invoice_no = custom_inv_no
@@ -2376,7 +2380,12 @@ async def remap_invoice_number(id: str, request: Request):
     if old_no == new_no:
         return {"ok": True, "invoice_no": new_no, "message": "Invoice number unchanged"}
 
-    dup = await db.invoices.find_one({"invoice_no": new_no, "_id": {"$ne": oid(id)}, "status": {"$ne": "cancelled"}})
+    dup = await db.invoices.find_one({
+        "invoice_no": new_no,
+        "_id": {"$ne": oid(id)},
+        "status": {"$nin": ["voided", "cancelled"]},
+        "active": {"$ne": False},
+    })
     if dup:
         raise HTTPException(409, f"Invoice number '{new_no}' is already assigned to another active invoice")
 
