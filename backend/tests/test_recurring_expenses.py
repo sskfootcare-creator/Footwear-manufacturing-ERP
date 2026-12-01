@@ -69,7 +69,10 @@ def test_recurring_expense_lifecycle_and_pnl(client):
 
     rent_entry = next((e for e in due_queue if e.get("recurring_expense_id") == rent_tmpl_id), None)
     assert rent_entry is not None, "Auto-generated rent expense not found in due queue"
-    assert rent_entry["status"] == "overdue"
+    if datetime.now().day == 1:
+        assert rent_entry["status"] in ["due", "overdue"]
+    else:
+        assert rent_entry["status"] == "overdue"
     assert rent_entry["amount"] == 50000.0
     assert rent_entry["is_recurring"] is True
 
