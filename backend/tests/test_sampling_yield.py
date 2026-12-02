@@ -815,3 +815,67 @@ async def test_update_sample_preserves_insole_and_sole_materials(mock_db, mock_a
     assert set_doc["sole_spec"]["sole_material_code"] == "SOL-TPR"
 
 
+def test_sandwich_lamination_and_addon_pieces():
+    """Verify sandwich_cut pieces nest once at narrowest layer width and standalone_addon pieces nest separately."""
+    vamp = {
+        "piece_id": "vamp_1",
+        "piece_name": "Main Vamp",
+        "component": "upper",
+        "cut_role": "sandwich_cut",
+        "material_id": "mat_top",
+        "material_name": "Upper PU",
+        "length_mm": 160.0,
+        "width_mm": 90.0,
+        "area_sqcm": 110.0,
+        "pieces_per_pair": 2,
+    }
+    addon_strap = {
+        "piece_id": "strap_1",
+        "piece_name": "Contrast Heel Strap",
+        "component": "upper",
+        "cut_role": "standalone_addon",
+        "material_id": "mat_addon",
+        "material_name": "Contrast Patent PU",
+        "length_mm": 140.0,
+        "width_mm": 25.0,
+        "area_sqcm": 35.0,
+        "pieces_per_pair": 2,
+    }
+    materials_info = {
+        "mat_top": {"material_form": "roll", "dimension_unit": "inch", "roll_width": 54.0},
+        "mat_canvas": {"material_form": "roll", "dimension_unit": "inch", "roll_width": 44.0},
+        "mat_lining": {"material_form": "roll", "dimension_unit": "inch", "roll_width": 54.0},
+        "mat_addon": {"material_form": "roll", "dimension_unit": "inch", "roll_width": 50.0},
+    }
+    res = simulate_nesting(
+        pieces=[vamp, addon_strap],
+        upper_spec={
+            "upper_assembly_method": "sandwich_cut",
+            "sandwich_layers": "3_layer",
+            "upper_top_material_id": "mat_top",
+            "upper_top_material_name": "Upper PU",
+            "canvas_material_id": "mat_canvas",
+            "canvas_material_name": "Drill Canvas 44",
+            "lining_material_id": "mat_lining",
+            "lining_material_name": "Soft Lining 54",
+        },
+        materials_info=materials_info,
+    )
+
+    sw = res["sandwich_summary"]
+    assert sw is not None
+    assert sw["enabled"] is True
+    assert sw["layers_count"] == 3
+    assert sw["effective_width_inches"] == 44.0  # Narrowest layer in sandwich
+    assert len(sw["layers"]) == 3
+    # Top, Reinforcement, and Lining all share the exact sandwich consumption
+    cons_vals = {ly["consumption_per_pair"] for ly in sw["layers"]}
+    assert len(cons_vals) == 1
+
+    # Add-on piece is in material_breakdown separately
+    addon_mb = [mb for mb in res["material_breakdown"] if mb.get("material_id") == "mat_addon"]
+    assert len(addon_mb) == 1
+    assert addon_mb[0]["pieces_count"] == 1
+
+
+

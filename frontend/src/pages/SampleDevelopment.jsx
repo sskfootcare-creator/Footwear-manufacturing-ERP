@@ -1430,332 +1430,131 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
           {/* ──────────────── TAB 1: UPPER SPEC ──────────────── */}
           {activeTab === "upper" && (
             <div className="space-y-4">
-              {/* Dynamic Upper Top Materials (Full Width - Generous space for 1, 2, 3+ materials) */}
+              {/* 1. UPPER MANUFACTURING PROCESS (FIRST) */}
               <div className="border-2 border-slate-200 p-4 bg-slate-50/70 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <div className="flex items-center gap-2">
-                    <Palette className="w-4 h-4 text-[#C27842]" />
-                    <span className="font-bold text-xs uppercase tracking-wider text-slate-900">
-                      Upper Top Materials ({formData.upper_spec?.materials?.length || 1} Types)
-                    </span>
-                    <span className="text-[11px] text-slate-500 hidden sm:inline">
-                      &bull; Multi-material footwear (Primary, Straps, Accents, Trims)
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={addUpperMaterial}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-sm transition"
-                    title="Add another upper material (Secondary, Strap, Accent, Trim)"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Upper Material</span>
-                  </button>
-                </div>
+                <span className="font-bold text-xs uppercase tracking-wider text-slate-900 flex items-center gap-1.5 border-b border-slate-200 pb-2">
+                  <Scissors className="w-4 h-4 text-[#C27842]" />
+                  Upper Manufacturing Process
+                </span>
 
-                <div className="space-y-3">
-                  {(formData.upper_spec?.materials || []).map((mat, idx) => (
-                    <div key={idx} className="p-3.5 bg-white border-2 border-slate-200 rounded shadow-xs space-y-2.5">
-                      {/* Material Card Top Bar */}
-                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-[10px] font-bold uppercase bg-slate-900 text-white px-2 py-0.5">
-                            Material #{idx + 1}
-                          </span>
-                          <span className="text-slate-400 text-xs">&bull;</span>
-                          <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">Placement / Role:</span>
-                          <input
-                            type="text"
-                            value={mat.placement || (idx === 0 ? "Primary" : "Secondary")}
-                            onChange={(e) => updateUpperMaterialItem(idx, "placement", e.target.value)}
-                            placeholder="e.g. Primary, Secondary, Strap, Vamp, Trim, Accent"
-                            className="text-xs font-bold text-slate-900 border-b-2 border-dashed border-slate-400 hover:border-slate-900 focus:border-[#2563EB] outline-none px-1.5 py-0.5 w-48 bg-slate-50"
-                            title="Click to edit placement label (e.g. Primary, Strap, Trim, Vamp)"
-                          />
-                        </div>
-
-                        {formData.upper_spec?.materials?.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeUpperMaterial(idx)}
-                            className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:text-red-800 font-bold px-2 py-0.5 hover:bg-red-50 border border-transparent hover:border-red-200 transition"
-                            title="Remove this upper material"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remove</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Material Selection and Color Fields - Generous 12-Column Grid */}
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
-                        <div className="md:col-span-7">
-                          <label className="text-[10px] uppercase tracking-wider font-bold text-slate-700 block mb-1">
-                            Select from Material Master:
-                          </label>
-                          <SearchableSelect
-                            options={[{ id: "", name: "-- Select Material --", code: "" }, ...materials]}
-                            value={mat.material_id || ""}
-                            getKey={(m) => m.id || m._id || ""}
-                            getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""} (${m.category || ""})` : "-- Select Material --"}
-                            placeholder="Search material by name or code..."
-                            inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
-                            renderOption={(m) => (
-                              <div className="flex items-center gap-2 py-0.5">
-                                {(m.image_url || m.image_thumbnail_url) && (
-                                  <img
-                                    src={resolveImageUrl(m.image_thumbnail_url || m.image_url)}
-                                    alt="mat"
-                                    className="w-6 h-6 rounded border border-slate-300 object-cover shrink-0"
-                                  />
-                                )}
-                                <div className="truncate">
-                                  <span className="font-bold text-slate-900">{m.name}</span>
-                                  <span className="text-[10px] font-mono text-slate-500 ml-1.5">[{m.code}]</span>
-                                </div>
-                              </div>
-                            )}
-                            onChange={(mid) => {
-                              const selectedMat = materials.find(m => (m.id || m._id) === mid);
-                              if (selectedMat) {
-                                updateUpperMaterialItem(idx, "material_id", mid);
-                                updateUpperMaterialItem(idx, "material_name", selectedMat.name);
-                                updateUpperMaterialItem(idx, "material_code", selectedMat.code);
-                                if (selectedMat.image_url || selectedMat.image_thumbnail_url) {
-                                  updateUpperMaterialItem(idx, "photo_url", selectedMat.image_url || selectedMat.image_thumbnail_url);
-                                }
-                              } else {
-                                updateUpperMaterialItem(idx, "material_id", "");
-                                updateUpperMaterialItem(idx, "material_name", "");
-                                updateUpperMaterialItem(idx, "material_code", "");
-                              }
-                            }}
-                          />
-                        </div>
-
-                        <div className="md:col-span-5">
-                          <label className="text-[10px] uppercase tracking-wider font-bold text-slate-700 block mb-1">
-                            Color to be Developed *
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="e.g. Metallic Rose Gold, Tan Crust, Black Gloss"
-                            value={mat.color_to_develop || ""}
-                            onChange={(e) => updateUpperMaterialItem(idx, "color_to_develop", e.target.value)}
-                            className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Swatch Photo Preview - Strictly conditional: If no photo, REMOVE SPACE */}
-                      {mat.photo_url ? (
-                        <div className="flex items-center gap-2.5 p-2 bg-slate-50 border border-slate-200 rounded">
-                          <div className="w-10 h-10 rounded border border-slate-300 overflow-hidden shrink-0 bg-white shadow-xs">
-                            <SafeImage src={mat.photo_url} alt={mat.material_name || "Material"} className="w-full h-full object-cover" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <span className="text-[10px] font-bold text-slate-800 block truncate">
-                              {mat.material_name ? `${mat.material_name} Swatch Attached` : "Attached Swatch Photo"}
-                            </span>
-                            <div className="flex items-center gap-3 mt-0.5">
-                              <label className="text-[10px] text-blue-600 hover:text-blue-800 font-bold cursor-pointer underline">
-                                Change Swatch Photo
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    if (e.target.files?.[0]) {
-                                      uploadCustomPhoto(e.target.files[0], (url) => updateUpperMaterialItem(idx, "photo_url", url));
-                                    }
-                                  }}
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => updateUpperMaterialItem(idx, "photo_url", "")}
-                                className="text-[10px] text-red-600 hover:text-red-800 font-bold cursor-pointer underline"
-                              >
-                                Remove Photo
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="pt-0.5">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 hover:text-slate-900 font-semibold cursor-pointer">
-                            <Camera className="w-3.5 h-3.5 text-slate-400" />
-                            <span>+ Attach custom swatch photo</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => {
-                                if (e.target.files?.[0]) {
-                                  uploadCustomPhoto(e.target.files[0], (url) => updateUpperMaterialItem(idx, "photo_url", url));
-                                }
-                              }}
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Lower Upper Details: Balanced 2 Columns */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Backing & Lining */}
-                <div className="border-2 border-slate-200 p-4 bg-slate-50/70 space-y-3">
-                  <span className="font-bold text-xs uppercase tracking-wider text-slate-900 flex items-center gap-1.5 border-b border-slate-200 pb-2">
-                    <Layers className="w-4 h-4 text-[#C27842]" />
-                    Canvas Backing & Lining
-                  </span>
-
-                  <div>
-                    <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Canvas / Interlining Backing:</label>
-                    <SearchableSelect
-                      options={[{ id: "", name: "-- None / No Canvas Backing --", code: "" }, ...materials]}
-                      value={formData.upper_spec?.canvas_material_id || ""}
-                      getKey={(m) => m.id || m._id || ""}
-                      getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""}` : "-- None / No Canvas Backing --"}
-                      placeholder="Search canvas / backing material..."
-                      inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
-                      onChange={(mid) => {
-                        const mat = materials.find(m => (m.id || m._id) === mid);
-                        if (mat) {
-                          updateUpper("canvas_material_id", mid);
-                          updateUpper("canvas_material_name", mat.name);
-                          updateUpper("canvas_material_code", mat.code);
-                          updateUpper("canvas_backing", mat.name);
-                        } else {
-                          updateUpper("canvas_material_id", "");
-                          updateUpper("canvas_material_name", "");
-                          updateUpper("canvas_material_code", "");
-                          updateUpper("canvas_backing", "");
-                        }
+                {/* 2 Ways of Making Footwear Upper */}
+                <div>
+                  <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1.5">
+                    Upper Construction Method:
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateUpper("upper_assembly_method", "sandwich_cut");
+                        updateUpper("cutting_operation", (formData.upper_spec?.cutting_method || "die_cut") === "hand_scissors" ? "hand_scissors" : "die_cut");
                       }}
-                    />
-                  </div>
+                      className={`text-left p-2.5 border-2 transition ${
+                        (formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut"
+                          ? "border-[#2563EB] bg-blue-50/70"
+                          : "border-slate-300 bg-white hover:border-slate-400"
+                      }`}
+                      data-testid="upper-method-sandwich"
+                    >
+                      <div className="text-xs font-bold text-slate-900">1. Sandwich Cut (Bonded Layers)</div>
+                      <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                        Laminate 2 or 3 layers first (Upper + Reinforcement + Lining), then die-cut as one single pattern.
+                      </div>
+                    </button>
 
-                  <div>
-                    <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Lining Material:</label>
-                    <SearchableSelect
-                      options={[{ id: "", name: "-- Select Lining Material --", code: "" }, ...materials]}
-                      value={formData.upper_spec?.lining_material_id || ""}
-                      getKey={(m) => m.id || m._id || ""}
-                      getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}]` : "-- Select Lining Material --"}
-                      placeholder="Search lining material..."
-                      inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
-                      onChange={(mid) => {
-                        const mat = materials.find(m => (m.id || m._id) === mid);
-                        if (mat) {
-                          updateUpper("lining_material_id", mid);
-                          updateUpper("lining_material_name", mat.name);
-                          updateUpper("lining_material_code", mat.code);
-                        } else {
-                          updateUpper("lining_material_id", "");
-                          updateUpper("lining_material_name", "");
-                          updateUpper("lining_material_code", "");
-                        }
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateUpper("upper_assembly_method", "individual_cut_fold");
+                        updateUpper("cutting_operation", "both");
+                        updateUpper("stitching_operation", "stitching");
+                        updateUpper("edge_treatment", "folded_edge");
                       }}
-                    />
+                      className={`text-left p-2.5 border-2 transition ${
+                        formData.upper_spec?.upper_assembly_method === "individual_cut_fold"
+                          ? "border-[#2563EB] bg-blue-50/70"
+                          : "border-slate-300 bg-white hover:border-slate-400"
+                      }`}
+                      data-testid="upper-method-individual"
+                    >
+                      <div className="text-xs font-bold text-slate-900">2. Individual Cut &amp; Fold Assembly</div>
+                      <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                        Cut Canvas → Cut Upper → Place Canvas Behind → Fold → Apply Lining → Stitch.
+                      </div>
+                    </button>
                   </div>
                 </div>
 
-                {/* Upper Manufacturing Operations */}
-                <div className="border-2 border-slate-200 p-4 bg-slate-50/70 space-y-3">
-                  <span className="font-bold text-xs uppercase tracking-wider text-slate-900 flex items-center gap-1.5 border-b border-slate-200 pb-2">
-                    <Scissors className="w-4 h-4 text-[#C27842]" />
-                    Upper Manufacturing Operations
-                  </span>
-
-                  {/* 2 Ways of Making Footwear Upper */}
-                  <div>
-                    <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1.5">
-                      Upper Construction Method:
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateUpper("upper_assembly_method", "sandwich_cut");
-                          updateUpper("cutting_operation", (formData.upper_spec?.cutting_method || "die_cut") === "hand_scissors" ? "hand_scissors" : "die_cut");
+                {/* Method-specific options */}
+                {(formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut" ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
+                        Sandwich Layers:
+                      </label>
+                      <select
+                        value={formData.upper_spec?.sandwich_layers || (formData.upper_spec?.canvas_backing ? "3_layer" : "2_layer")}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateUpper("sandwich_layers", val);
+                          if (val === "2_layer") {
+                            updateUpper("canvas_material_id", "");
+                            updateUpper("canvas_material_name", "");
+                            updateUpper("canvas_material_code", "");
+                            updateUpper("canvas_backing", "");
+                          }
                         }}
-                        className={`text-left p-2.5 border-2 transition ${
-                          (formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut"
-                            ? "border-[#2563EB] bg-blue-50/70"
-                            : "border-slate-300 bg-white hover:border-slate-400"
-                        }`}
-                        data-testid="upper-method-sandwich"
+                        className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                        data-testid="sandwich-layers-select"
                       >
-                        <div className="text-xs font-bold text-slate-900">1. Sandwich Cut (Bonded Layers)</div>
-                        <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
-                          Sandwich 2 or 3 layers first (Upper + Canvas + Lining), then cut together via Die or Scissors.
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateUpper("upper_assembly_method", "individual_cut_fold");
-                          updateUpper("cutting_operation", "both");
-                          updateUpper("stitching_operation", "stitching");
-                          updateUpper("edge_treatment", "folded_edge");
+                        <option value="2_layer">2-Layer Sandwich (Top + Lining)</option>
+                        <option value="3_layer">3-Layer Sandwich (Top + Reinforcement + Lining)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
+                        Cutting Tool / Method:
+                      </label>
+                      <select
+                        value={formData.upper_spec?.cutting_method || "die_cut"}
+                        onChange={(e) => {
+                          updateUpper("cutting_method", e.target.value);
+                          updateUpper("cutting_operation", e.target.value === "hand_scissors" ? "hand_scissors" : "die_cut");
                         }}
-                        className={`text-left p-2.5 border-2 transition ${
-                          formData.upper_spec?.upper_assembly_method === "individual_cut_fold"
-                            ? "border-[#2563EB] bg-blue-50/70"
-                            : "border-slate-300 bg-white hover:border-slate-400"
-                        }`}
-                        data-testid="upper-method-individual"
+                        className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                        data-testid="cutting-method-select"
                       >
-                        <div className="text-xs font-bold text-slate-900">2. Individual Cut &amp; Fold Assembly</div>
-                        <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
-                          Cut Canvas → Cut Upper → Place Canvas Behind → Fold → Apply Lining → Stitch.
-                        </div>
-                      </button>
+                        <option value="die_cut">Die Cut (Die Cutting Press)</option>
+                        <option value="hand_scissors">Hand Cut (Worker / Scissors)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Stitching Operation:</label>
+                      <select
+                        value={formData.upper_spec?.stitching_operation || "stitching"}
+                        onChange={(e) => updateUpper("stitching_operation", e.target.value)}
+                        className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                      >
+                        <option value="stitching">Stitching (Machine / Karigar)</option>
+                        <option value="no_stitching">No Stitching (Seamless)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Edge Treatment:</label>
+                      <select
+                        value={formData.upper_spec?.edge_treatment || "none"}
+                        onChange={(e) => updateUpper("edge_treatment", e.target.value)}
+                        className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                      >
+                        <option value="none">Raw Edge / Standard</option>
+                        <option value="edge_coloring">Edge Coloring (Ink)</option>
+                        <option value="folded_edge">Folded &amp; Cemented</option>
+                      </select>
                     </div>
                   </div>
-
-                  {/* Method-specific options */}
-                  {(formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut" ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
-                          Sandwich Layers:
-                        </label>
-                        <select
-                          value={formData.upper_spec?.sandwich_layers || (formData.upper_spec?.canvas_backing ? "3_layer" : "2_layer")}
-                          onChange={(e) => updateUpper("sandwich_layers", e.target.value)}
-                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
-                          data-testid="sandwich-layers-select"
-                        >
-                          <option value="2_layer">2-Layer Sandwich (Upper Top + Lining)</option>
-                          <option value="3_layer">3-Layer Sandwich (Upper Top + Canvas + Lining)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
-                          Cutting Tool / Method:
-                        </label>
-                        <select
-                          value={formData.upper_spec?.cutting_method || "die_cut"}
-                          onChange={(e) => {
-                            updateUpper("cutting_method", e.target.value);
-                            updateUpper("cutting_operation", e.target.value === "hand_scissors" ? "hand_scissors" : "die_cut");
-                          }}
-                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
-                          data-testid="cutting-method-select"
-                        >
-                          <option value="die_cut">Die Cut (Die Cutting Press)</option>
-                          <option value="hand_scissors">Hand Cut (Worker / Scissors)</option>
-                        </select>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div>
                         <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">
                           Layer Cutting Method:
@@ -1770,41 +1569,419 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                           <option value="hand_scissors">Hand Cut (Worker / Scissors per layer)</option>
                         </select>
                       </div>
-                      <div className="p-2 bg-amber-50 border border-amber-200 text-[10px] font-mono text-amber-900">
-                        <span className="font-bold uppercase">Workflow: </span>
-                        1. Cut Canvas → 2. Cut Upper Top → 3. Canvas Behind Upper + Fold → 4. Apply Lining → 5. Stitch
+                      <div>
+                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Stitching Operation:</label>
+                        <select
+                          value={formData.upper_spec?.stitching_operation || "stitching"}
+                          onChange={(e) => updateUpper("stitching_operation", e.target.value)}
+                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                        >
+                          <option value="stitching">Stitching (Machine / Karigar)</option>
+                          <option value="no_stitching">No Stitching (Seamless)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Edge Treatment:</label>
+                        <select
+                          value={formData.upper_spec?.edge_treatment || "none"}
+                          onChange={(e) => updateUpper("edge_treatment", e.target.value)}
+                          className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                        >
+                          <option value="none">Raw Edge / Standard</option>
+                          <option value="edge_coloring">Edge Coloring (Ink)</option>
+                          <option value="folded_edge">Folded &amp; Cemented</option>
+                        </select>
                       </div>
                     </div>
-                  )}
+                    <div className="p-2 bg-amber-50 border border-amber-200 text-[10px] font-mono text-amber-900">
+                      <span className="font-bold uppercase">Workflow: </span>
+                      1. Cut Canvas → 2. Cut Upper Top → 3. Canvas Behind Upper + Fold → 4. Apply Lining → 5. Stitch
+                    </div>
+                  </div>
+                )}
+              </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Stitching Operation:</label>
-                      <select
-                        value={formData.upper_spec?.stitching_operation || "stitching"}
-                        onChange={(e) => updateUpper("stitching_operation", e.target.value)}
-                        className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+              {/* 2. MATERIAL SELECTION (DRIVEN BY MANUFACTURING PROCESS) */}
+              {(formData.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut" ? (
+                <div className="space-y-4">
+                  {/* A. SANDWICH STACK LAYERS (Treated as 1 Combined Material & 1 Pattern) */}
+                  {(() => {
+                    const primaryMat = (formData.upper_spec?.materials || [])[0] || {};
+                    const is3Layer = (formData.upper_spec?.sandwich_layers || (formData.upper_spec?.canvas_backing ? "3_layer" : "2_layer")) === "3_layer";
+                    return (
+                      <div className="border-2 border-emerald-700 p-4 bg-emerald-50/30 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 pb-2">
+                          <div className="flex items-center gap-2">
+                            <Layers className="w-4 h-4 text-emerald-700" />
+                            <span className="font-bold text-xs uppercase tracking-wider text-emerald-950">
+                              Sandwich Stack Materials ({is3Layer ? "3-Layer" : "2-Layer"})
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Layer 1: Upper Top Material */}
+                        <div className="p-3 bg-white border border-emerald-200 space-y-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                            Layer 1 — Upper Top Material *
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                            <div className="md:col-span-7">
+                              <SearchableSelect
+                                options={[{ id: "", name: "-- Select Upper Top Material --", code: "" }, ...materials]}
+                                value={primaryMat.material_id || ""}
+                                getKey={(m) => m.id || m._id || ""}
+                                getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""}` : "-- Select Upper Top Material --"}
+                                placeholder="Search upper top material..."
+                                inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                onChange={(mid) => {
+                                  const selectedMat = materials.find(m => (m.id || m._id) === mid);
+                                  if (selectedMat) {
+                                    updateUpperMaterialItem(0, "material_id", mid);
+                                    updateUpperMaterialItem(0, "material_name", selectedMat.name);
+                                    updateUpperMaterialItem(0, "material_code", selectedMat.code);
+                                    if (selectedMat.image_url || selectedMat.image_thumbnail_url) {
+                                      updateUpperMaterialItem(0, "photo_url", selectedMat.image_url || selectedMat.image_thumbnail_url);
+                                    }
+                                  } else {
+                                    updateUpperMaterialItem(0, "material_id", "");
+                                    updateUpperMaterialItem(0, "material_name", "");
+                                    updateUpperMaterialItem(0, "material_code", "");
+                                  }
+                                }}
+                              />
+                            </div>
+                            <div className="md:col-span-5">
+                              <input
+                                type="text"
+                                placeholder="Color to be Developed (e.g. Black Gloss)"
+                                value={primaryMat.color_to_develop || ""}
+                                onChange={(e) => updateUpperMaterialItem(0, "color_to_develop", e.target.value)}
+                                className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Layer 2 (Middle Reinforcement — shown for 3-Layer Sandwich) */}
+                        {is3Layer && (
+                          <div className="p-3 bg-white border border-amber-300 space-y-2">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                              Layer 2 — Middle Reinforcement / Canvas *
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                              <div className="md:col-span-7">
+                                <SearchableSelect
+                                  options={[{ id: "", name: "-- Select Reinforcement / Canvas Material --", code: "" }, ...materials]}
+                                  value={formData.upper_spec?.canvas_material_id || ""}
+                                  getKey={(m) => m.id || m._id || ""}
+                                  getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""}` : "-- Select Reinforcement / Canvas Material --"}
+                                  placeholder="Search reinforcement / canvas material..."
+                                  inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                  onChange={(mid) => {
+                                    const mat = materials.find(m => (m.id || m._id) === mid);
+                                    if (mat) {
+                                      updateUpper("canvas_material_id", mid);
+                                      updateUpper("canvas_material_name", mat.name);
+                                      updateUpper("canvas_material_code", mat.code);
+                                      updateUpper("canvas_backing", mat.name);
+                                    } else {
+                                      updateUpper("canvas_material_id", "");
+                                      updateUpper("canvas_material_name", "");
+                                      updateUpper("canvas_material_code", "");
+                                      updateUpper("canvas_backing", "");
+                                    }
+                                  }}
+                                />
+                              </div>
+                              <div className="md:col-span-5">
+                                <input
+                                  type="text"
+                                  placeholder="Color to be Developed (e.g. Natural, Black)"
+                                  value={formData.upper_spec?.canvas_color || ""}
+                                  onChange={(e) => updateUpper("canvas_color", e.target.value)}
+                                  className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Layer 3 (Bottom Lining) */}
+                        <div className="p-3 bg-white border border-emerald-200 space-y-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                            {is3Layer ? "Layer 3" : "Layer 2"} — Bottom Lining Material
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                            <div className="md:col-span-7">
+                              <SearchableSelect
+                                options={[{ id: "", name: "-- Select Lining Material --", code: "" }, ...materials]}
+                                value={formData.upper_spec?.lining_material_id || ""}
+                                getKey={(m) => m.id || m._id || ""}
+                                getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}]` : "-- Select Lining Material --"}
+                                placeholder="Search lining material..."
+                                inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                onChange={(mid) => {
+                                  const mat = materials.find(m => (m.id || m._id) === mid);
+                                  if (mat) {
+                                    updateUpper("lining_material_id", mid);
+                                    updateUpper("lining_material_name", mat.name);
+                                    updateUpper("lining_material_code", mat.code);
+                                  } else {
+                                    updateUpper("lining_material_id", "");
+                                    updateUpper("lining_material_name", "");
+                                    updateUpper("lining_material_code", "");
+                                  }
+                                }}
+                              />
+                            </div>
+                            <div className="md:col-span-5">
+                              <input
+                                type="text"
+                                placeholder="Color to be Developed (e.g. Beige, Tan, Black)"
+                                value={formData.upper_spec?.lining_color || ""}
+                                onChange={(e) => updateUpper("lining_color", e.target.value)}
+                                className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* B. OTHER / ADD-ON PIECE MATERIALS (Uses Separate Pattern) */}
+                  <div className="border-2 border-slate-200 p-4 bg-slate-50/70 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <div className="flex items-center gap-2">
+                        <Palette className="w-4 h-4 text-[#C27842]" />
+                        <span className="font-bold text-xs uppercase tracking-wider text-slate-900">
+                          Other / Add-On Piece Materials ({Math.max(0, (formData.upper_spec?.materials?.length || 1) - 1)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={addUpperMaterial}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-sm transition"
+                        title="Add material for a separate upper piece"
                       >
-                        <option value="stitching">Stitching (Machine / Karigar)</option>
-                        <option value="no_stitching">No Stitching (Seamless)</option>
-                      </select>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Piece Material</span>
+                      </button>
                     </div>
 
-                    <div>
-                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Edge Treatment:</label>
-                      <select
-                        value={formData.upper_spec?.edge_treatment || "none"}
-                        onChange={(e) => updateUpper("edge_treatment", e.target.value)}
-                        className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-[#2563EB] focus:outline-none"
+                    {(formData.upper_spec?.materials?.length || 1) <= 1 ? (
+                      null
+                    ) : (
+                      <div className="space-y-3">
+                        {(formData.upper_spec?.materials || []).slice(1).map((mat, sliceIdx) => {
+                          const idx = sliceIdx + 1;
+                          return (
+                            <div key={idx} className="p-3.5 bg-white border-2 border-slate-200 rounded shadow-xs space-y-2.5">
+                              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[10px] font-bold uppercase bg-amber-600 text-white px-2 py-0.5">
+                                    Add-On Piece #{sliceIdx + 1}
+                                  </span>
+                                  <span className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">Piece / Role:</span>
+                                  <input
+                                    type="text"
+                                    value={mat.placement || "Strap"}
+                                    onChange={(e) => updateUpperMaterialItem(idx, "placement", e.target.value)}
+                                    placeholder="e.g. Strap, Trim, Heel Overlay"
+                                    className="text-xs font-bold text-slate-900 border-b-2 border-dashed border-slate-400 focus:border-[#2563EB] outline-none px-1.5 py-0.5 w-48 bg-slate-50"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => removeUpperMaterial(idx)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:text-red-800 font-bold px-2 py-0.5 hover:bg-red-50 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove</span>
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
+                                <div className="md:col-span-7">
+                                  <label className="text-[10px] uppercase tracking-wider font-bold text-slate-700 block mb-1">
+                                    Select Piece Material:
+                                  </label>
+                                  <SearchableSelect
+                                    options={[{ id: "", name: "-- Select Material --", code: "" }, ...materials]}
+                                    value={mat.material_id || ""}
+                                    getKey={(m) => m.id || m._id || ""}
+                                    getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""}` : "-- Select Material --"}
+                                    placeholder="Search material by name or code..."
+                                    inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                    onChange={(mid) => {
+                                      const selectedMat = materials.find(m => (m.id || m._id) === mid);
+                                      if (selectedMat) {
+                                        updateUpperMaterialItem(idx, "material_id", mid);
+                                        updateUpperMaterialItem(idx, "material_name", selectedMat.name);
+                                        updateUpperMaterialItem(idx, "material_code", selectedMat.code);
+                                      } else {
+                                        updateUpperMaterialItem(idx, "material_id", "");
+                                        updateUpperMaterialItem(idx, "material_name", "");
+                                        updateUpperMaterialItem(idx, "material_code", "");
+                                      }
+                                    }}
+                                  />
+                                </div>
+                                <div className="md:col-span-5">
+                                  <label className="text-[10px] uppercase tracking-wider font-bold text-slate-700 block mb-1">
+                                    Color to be Developed
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="e.g. Tan Crust, Gold"
+                                    value={mat.color_to_develop || ""}
+                                    onChange={(e) => updateUpperMaterialItem(idx, "color_to_develop", e.target.value)}
+                                    className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Individual Cut & Fold: Standard Multi-Material Upper + Backing & Lining */}
+                  <div className="border-2 border-slate-200 p-4 bg-slate-50/70 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <div className="flex items-center gap-2">
+                        <Palette className="w-4 h-4 text-[#C27842]" />
+                        <span className="font-bold text-xs uppercase tracking-wider text-slate-900">
+                          2. Upper Top Materials ({formData.upper_spec?.materials?.length || 1} Types)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={addUpperMaterial}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 shadow-sm transition"
                       >
-                        <option value="none">Raw Edge / Standard</option>
-                        <option value="edge_coloring">Edge Coloring (Ink)</option>
-                        <option value="folded_edge">Folded & Cemented</option>
-                      </select>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Upper Material</span>
+                      </button>
+                    </div>
+                    <div className="space-y-3">
+                      {(formData.upper_spec?.materials || []).map((mat, idx) => (
+                        <div key={idx} className="p-3.5 bg-white border-2 border-slate-200 rounded shadow-xs space-y-2.5">
+                          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[10px] font-bold uppercase bg-slate-900 text-white px-2 py-0.5">
+                                Material #{idx + 1}
+                              </span>
+                              <input
+                                type="text"
+                                value={mat.placement || (idx === 0 ? "Primary" : "Secondary")}
+                                onChange={(e) => updateUpperMaterialItem(idx, "placement", e.target.value)}
+                                className="text-xs font-bold text-slate-900 border-b-2 border-dashed border-slate-400 focus:border-[#2563EB] outline-none px-1.5 py-0.5 w-48 bg-slate-50"
+                              />
+                            </div>
+                            {formData.upper_spec?.materials?.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeUpperMaterial(idx)}
+                                className="inline-flex items-center gap-1 text-[11px] text-red-600 hover:text-red-800 font-bold px-2 py-0.5 hover:bg-red-50 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
+                            <div className="md:col-span-7">
+                              <SearchableSelect
+                                options={[{ id: "", name: "-- Select Material --", code: "" }, ...materials]}
+                                value={mat.material_id || ""}
+                                getKey={(m) => m.id || m._id || ""}
+                                getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""}` : "-- Select Material --"}
+                                placeholder="Search material by name or code..."
+                                inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                                onChange={(mid) => {
+                                  const selectedMat = materials.find(m => (m.id || m._id) === mid);
+                                  if (selectedMat) {
+                                    updateUpperMaterialItem(idx, "material_id", mid);
+                                    updateUpperMaterialItem(idx, "material_name", selectedMat.name);
+                                    updateUpperMaterialItem(idx, "material_code", selectedMat.code);
+                                  } else {
+                                    updateUpperMaterialItem(idx, "material_id", "");
+                                    updateUpperMaterialItem(idx, "material_name", "");
+                                    updateUpperMaterialItem(idx, "material_code", "");
+                                  }
+                                }}
+                              />
+                            </div>
+                            <div className="md:col-span-5">
+                              <input
+                                type="text"
+                                placeholder="Color to be Developed *"
+                                value={mat.color_to_develop || ""}
+                                onChange={(e) => updateUpperMaterialItem(idx, "color_to_develop", e.target.value)}
+                                className="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border-2 border-slate-200 p-4 bg-slate-50/70 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Canvas / Interlining Backing:</label>
+                      <SearchableSelect
+                        options={[{ id: "", name: "-- None / No Canvas Backing --", code: "" }, ...materials]}
+                        value={formData.upper_spec?.canvas_material_id || ""}
+                        getKey={(m) => m.id || m._id || ""}
+                        getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}] - ₹${m.rate || 0}/${m.unit || ""}` : "-- None / No Canvas Backing --"}
+                        placeholder="Search canvas / backing material..."
+                        inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                        onChange={(mid) => {
+                          const mat = materials.find(m => (m.id || m._id) === mid);
+                          if (mat) {
+                            updateUpper("canvas_material_id", mid);
+                            updateUpper("canvas_material_name", mat.name);
+                            updateUpper("canvas_material_code", mat.code);
+                            updateUpper("canvas_backing", mat.name);
+                          } else {
+                            updateUpper("canvas_material_id", "");
+                            updateUpper("canvas_material_name", "");
+                            updateUpper("canvas_material_code", "");
+                            updateUpper("canvas_backing", "");
+                          }
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-wider font-bold text-slate-600 block mb-1">Lining Material:</label>
+                      <SearchableSelect
+                        options={[{ id: "", name: "-- Select Lining Material --", code: "" }, ...materials]}
+                        value={formData.upper_spec?.lining_material_id || ""}
+                        getKey={(m) => m.id || m._id || ""}
+                        getLabel={(m) => (m.id || m._id) ? `${m.name} [${m.code || ""}]` : "-- Select Lining Material --"}
+                        placeholder="Search lining material..."
+                        inputClassName="w-full border-2 border-slate-300 bg-white px-3 py-1.5 text-xs font-mono focus:border-[#2563EB] focus:outline-none"
+                        onChange={(mid) => {
+                          const mat = materials.find(m => (m.id || m._id) === mid);
+                          if (mat) {
+                            updateUpper("lining_material_id", mid);
+                            updateUpper("lining_material_name", mat.name);
+                            updateUpper("lining_material_code", mat.code);
+                          } else {
+                            updateUpper("lining_material_id", "");
+                            updateUpper("lining_material_name", "");
+                            updateUpper("lining_material_code", "");
+                          }
+                        }}
+                      />
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Hardware & Buckle (Full Width) */}
               <div className="border-2 border-slate-200 p-4 bg-slate-50/70 space-y-3">

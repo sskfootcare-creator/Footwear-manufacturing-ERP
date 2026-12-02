@@ -227,7 +227,26 @@ async def get_sampling_helpers(request: Request):
 
     materials_cursor = db.materials.find(
         {},
-        {"_id": 1, "code": 1, "name": 1, "category": 1, "rate": 1, "unit": 1, "color": 1}
+        {
+            "_id": 1,
+            "code": 1,
+            "name": 1,
+            "category": 1,
+            "rate": 1,
+            "unit": 1,
+            "color": 1,
+            "material_form": 1,
+            "dimension_unit": 1,
+            "roll_width": 1,
+            "roll_length": 1,
+            "sheet_width": 1,
+            "sheet_height": 1,
+            "width_mm": 1,
+            "height_mm": 1,
+            "default_yield_per_unit": 1,
+            "image_url": 1,
+            "image_thumbnail_url": 1,
+        }
     ).sort("name", 1)
 
     materials = []
@@ -1926,9 +1945,18 @@ async def calculate_sample_yield(
 
     yield_res["calculated_at"] = now_iso()
 
-    # Sync selected preset materials back to insole_spec so Tech Pack & Style Master stay aligned
+    # Sync selected preset materials & user-edited yield/consumption back so Tech Pack & Style Master stay aligned
     updated_insole_spec = dict(sample.get("insole_spec") or {})
     for p in (yield_res.get("standard_presets") or presets_input or []):
+        eff_y = p.get("standard_yield") if p.get("standard_yield") is not None else p.get("yield_per_unit")
+        eff_c = p.get("standard_consumption") if p.get("standard_consumption") is not None else p.get("consumption_per_pair")
+        if eff_y is not None:
+            p["standard_yield"] = float(eff_y)
+            p["yield_per_unit"] = float(eff_y)
+        if eff_c is not None:
+            p["standard_consumption"] = float(eff_c)
+            p["consumption_per_pair"] = float(eff_c)
+
         pkey = (p.get("component_key") or p.get("component") or "").lower()
         p_mat_id = p.get("material_id")
         p_mat_name = p.get("material_name")

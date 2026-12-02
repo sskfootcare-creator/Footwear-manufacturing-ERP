@@ -68,18 +68,6 @@ STANDARD_FACTORY_PRESETS = [
         "waste_pct": 5.0,
         "notes": "Standard bottom/socks covering yield preset",
     },
-    {
-        "component_key": "outsole_ready",
-        "name": "Standard Ready Made Outsole & Heel",
-        "material_type": "pair",
-        "is_standard_preset": True,
-        "consumption_per_pair": 1.0,
-        "consumption_unit": "pair",
-        "yield_per_unit": 1.0,
-        "yield_unit_label": "pairs / pair",
-        "waste_pct": 0.0,
-        "notes": "Ready-made sole mould (1 pair per pair)",
-    },
 ]
 
 
@@ -463,23 +451,6 @@ def simulate_nesting(
         "standard_eva_cushion": next((p for p in (standard_presets or STANDARD_FACTORY_PRESETS) if "eva" in (p.get("component_key") or p.get("component") or "")), None),
     }
 
-    # Tech Pack Multi-Material Breakdown (Upper Top materials only — Lining & Canvas are calculated separately):
-    material_breakdowns = []
-    distinct_materials: Dict[str, Dict[str, Any]] = {}
-    for p in (upper_pieces if upper_pieces else pieces):
-        if p.get("component") in ("lining", "canvas", "canvas_backing"):
-            continue
-        mid = p.get("material_id") or p.get("material_name") or "primary_upper"
-        if mid not in distinct_materials:
-            distinct_materials[mid] = {
-                "material_id": p.get("material_id"),
-                "material_name": p.get("material_name") or "Primary Upper Material",
-                "material_code": p.get("material_code") or "",
-                "placement": p.get("placement") or p.get("component", "Upper"),
-                "pieces": [],
-            }
-        distinct_materials[mid]["pieces"].append(p)
-
     mat_lookup = materials_info or {}
 
     def _resolve_mat_dims(mat_id: Optional[str], fallback_roll_in: float, fallback_roll_mm: float):
@@ -496,6 +467,191 @@ def simulate_nesting(
         rw_mm = float(mdoc.get("width_mm") or (float(mdoc.get("roll_width") or fallback_roll_in) * mult))
         rw_in = round(rw_mm / INCH_TO_MM, 2)
         return "roll", rw_in, rw_mm, sheet_length_mm or 1524.0, sheet_width_mm or 1016.0
+
+    # Sandwich Lamination + Add-On Piece Grouping
+    is_sandwich_mode = (upper_spec_dict.get("upper_assembly_method") or "sandwich_cut") == "sandwich_cut"
+    eff_lining_id = lining_material_id or upper_spec_dict.get("lining_material_id")
+    eff_lining_name = lining_material_name or upper_spec_dict.get("lining_material_name")
+    eff_lining_code = lining_material_code or upper_spec_dict.get("lining_material_code") or ""
+    has_lining = bool(eff_lining_id or eff_lining_name)
+
+    eff_canvas_id = upper_spec_dict.get("canvas_material_id")
+    eff_canvas = canvas_backing or upper_spec_dict.get("canvas_material_name") or upper_spec_dict.get("canvas_backing") or ""
+    eff_canvas_code = upper_spec_dict.get("canvas_material_code") or "CANVAS-48"
+    has_canvas = bool(eff_canvas_id or (eff_canvas and eff_canvas.strip()))
+
+    all_upper_src = upper_pieces if upper_pieces else pieces
+    sandwich_pieces = []
+    addon_pieces = []
+    for p in all_upper_src:
+        if p.get("component") in ("lining", "canvas", "canvas_backing"):
+            continue
+        role = p.get("cut_role")
+        if role == "sandwich_cut" or (is_sandwich_mode and role != "standalone_addon"):
+            sandwich_pieces.append(p)
+        else:
+            addon_pieces.append(p)
+
+    sandwich_res = None
+    sandwich_summary = None
+    material_breakdowns = []
+
+    if sandwich_pieces:
+        u_first = (upper_spec_dict.get("materials") or [{}])[0] if isinstance(upper_spec_dict.get("materials"), list) and upper_spec_dict.get("materials") else {}
+        default_top_id = upper_spec_dict.get("upper_top_material_id") or u_first.get("material_id")
+        default_top_name = upper_spec_dict.get("upper_top_material_name") or u_first.get("material_name") or "Primary Upper Material"
+        default_top_code = upper_spec_dict.get("upper_top_material_code") or u_first.get("material_code") or ""
+
+        # Group sandwich pieces by their top material so multi-material uppers keep each top material in BOM
+        sw_by_mat: Dict[str, Dict[str, Any]] = {}
+        for sp in sandwich_pieces:
+            smid = sp.get("material_id") or sp.get("material_name") or default_top_id or "primary_upper"
+            if smid not in sw_by_mat:
+                sw_by_mat[smid] = {
+                    "material_id": sp.get("material_id") or default_top_id,
+                    "material_name": sp.get("material_name") or default_top_name,
+                    "material_code": sp.get("material_code") or default_top_code,
+                    "placement": sp.get("placement") or "Primary",
+                    "pieces": [],
+                }
+            sw_by_mat[smid]["pieces"].append(sp)
+
+        sandwich_layers_info = []
+        total_sw_cons = 0.0
+        eff_sw_mm = actual_roll_width_mm
+        eff_sw_in = actual_roll_width_inches
+
+        for _, sminfo in sw_by_mat.items():
+            top_mat_id = sminfo["material_id"]
+            top_mat_name = sminfo["material_name"]
+            top_mat_code = sminfo["material_code"]
+            s_pieces = sminfo["pieces"]
+            s_strips = [st for st in calculated_strips if st.get("material_id") == top_mat_id] if top_mat_id else (calculated_strips if len(sw_by_mat) == 1 else [])
+
+            # Narrowest roll width across active laminated layers governs the sandwich die-cut width
+            candidate_widths_mm = [actual_roll_width_mm]
+            for layer_mid in [top_mat_id, eff_canvas_id if has_canvas else None, eff_lining_id if has_lining else None]:
+                if layer_mid and layer_mid in mat_lookup:
+                    lf, _, l_rw_mm, _, l_sw_mm = _resolve_mat_dims(layer_mid, actual_roll_width_inches, actual_roll_width_mm)
+                    candidate_widths_mm.append(l_sw_mm if lf == "sheet" else l_rw_mm)
+            eff_sw_mm = min(candidate_widths_mm)
+            eff_sw_in = round(eff_sw_mm / INCH_TO_MM, 2)
+
+            top_form, _, _, top_sl, top_sw = _resolve_mat_dims(top_mat_id, eff_sw_in, eff_sw_mm)
+            if top_form == "sheet":
+                s_res = _simulate_sheet_nesting(
+                    pieces=s_pieces,
+                    sheet_length_mm=top_sl,
+                    sheet_width_mm=min(top_sw, eff_sw_mm),
+                    selvage_margin_mm=selvage_margin_mm,
+                    kerf_mm=kerf_spacing_mm,
+                    waste_pct=waste_allowance_pct,
+                    cutting_direction=cutting_direction,
+                )
+            else:
+                s_res = _simulate_roll_nesting(
+                    pieces=s_pieces,
+                    roll_width_inches=eff_sw_in,
+                    roll_width_mm=eff_sw_mm,
+                    selvage_margin_mm=selvage_margin_mm,
+                    kerf_mm=kerf_spacing_mm,
+                    waste_pct=waste_allowance_pct,
+                    visual_sample_length_mm=visual_sample_length_mm,
+                    calculated_strips=s_strips,
+                    cutting_direction=cutting_direction,
+                    roll_length_meters=roll_length_meters,
+                )
+
+            if sandwich_res is None:
+                sandwich_res = s_res
+            total_sw_cons = round(total_sw_cons + float(s_res["consumption_per_pair"] or 0.0), 4)
+
+            sandwich_layers_info.append({
+                "layer": f"Top ({sminfo['placement']})" if len(sw_by_mat) > 1 else "Top",
+                "material_id": top_mat_id,
+                "material_name": top_mat_name,
+                "material_code": top_mat_code,
+                "consumption_per_pair": s_res["consumption_per_pair"],
+                "consumption_unit": s_res["consumption_unit"],
+            })
+
+            material_breakdowns.append({
+                "material_id": top_mat_id,
+                "material_name": top_mat_name,
+                "material_code": top_mat_code,
+                "placement": f"{sminfo['placement']} (Sandwich Die-Cut)",
+                "is_sandwich_top": True,
+                "pieces_count": len(s_pieces),
+                "pieces": [
+                    {
+                        "piece_id": p.get("piece_id"),
+                        "piece_name": p.get("piece_name"),
+                        "area_sqcm": p.get("area_sqcm"),
+                        "pieces_per_pair": p.get("pieces_per_pair", 2),
+                        "length_mm": p.get("length_mm"),
+                        "width_mm": p.get("width_mm"),
+                        "color": p.get("color"),
+                        "svg_polygon": p.get("svg_polygon") or p.get("svg_path"),
+                        "svg_path": p.get("svg_path") or p.get("svg_polygon"),
+                    }
+                    for p in s_pieces
+                ],
+                "consumption_per_pair": s_res["consumption_per_pair"],
+                "consumption_unit": s_res["consumption_unit"],
+                "yield_per_unit": s_res["yield_per_unit"],
+                "yield_unit_label": s_res["yield_unit_label"],
+                "net_area_sqcm_per_pair": s_res["net_area_sqcm_per_pair"],
+                "utilization_pct": s_res["utilization_pct"],
+                "waste_pct": s_res["waste_pct"],
+                "visual_nesting_preview": s_res["visual_nesting_preview"],
+            })
+
+        if has_canvas:
+            sandwich_layers_info.append({
+                "layer": "Reinforcement",
+                "material_id": eff_canvas_id or "canvas_backing_default",
+                "material_name": eff_canvas or "Canvas Reinforcement",
+                "material_code": eff_canvas_code,
+                "consumption_per_pair": total_sw_cons,
+                "consumption_unit": sandwich_res["consumption_unit"],
+            })
+        if has_lining:
+            sandwich_layers_info.append({
+                "layer": "Lining",
+                "material_id": eff_lining_id or "lining_default",
+                "material_name": eff_lining_name or "Upper Lining",
+                "material_code": eff_lining_code or "LINING-54",
+                "consumption_per_pair": total_sw_cons,
+                "consumption_unit": sandwich_res["consumption_unit"],
+            })
+
+        sandwich_summary = {
+            "enabled": True,
+            "layers_count": (1 if not has_canvas else 2) + (1 if has_lining else 0) if len(sw_by_mat) == 1 else len(sandwich_layers_info),
+            "effective_width_mm": round(eff_sw_mm, 1),
+            "effective_width_inches": eff_sw_in,
+            "consumption_per_pair": total_sw_cons,
+            "consumption_unit": sandwich_res["consumption_unit"],
+            "yield_per_unit": round(1.0 / total_sw_cons, 2) if total_sw_cons > 0 else sandwich_res["yield_per_unit"],
+            "yield_unit_label": sandwich_res["yield_unit_label"],
+            "utilization_pct": sandwich_res["utilization_pct"],
+            "pieces_count": len(sandwich_pieces),
+            "layers": sandwich_layers_info,
+        }
+
+    # Separate / Add-On Upper Pieces (nested individually by material)
+    distinct_materials: Dict[str, Dict[str, Any]] = {}
+    for p in addon_pieces:
+        mid = p.get("material_id") or p.get("material_name") or "primary_upper"
+        if mid not in distinct_materials:
+            distinct_materials[mid] = {
+                "material_id": p.get("material_id"),
+                "material_name": p.get("material_name") or "Add-On Upper Material",
+                "material_code": p.get("material_code") or "",
+                "placement": p.get("placement") or p.get("component", "Add-On Upper"),
+                "pieces": [],
+            }
+        distinct_materials[mid]["pieces"].append(p)
 
     for mid, minfo in distinct_materials.items():
         mat_pieces = minfo["pieces"]
@@ -556,48 +712,47 @@ def simulate_nesting(
             "visual_nesting_preview": mat_res["visual_nesting_preview"],
         })
 
-    # Tech Pack Lining Component Calculation
-    eff_lining_id = lining_material_id or upper_spec_dict.get("lining_material_id")
-    eff_lining_name = lining_material_name or upper_spec_dict.get("lining_material_name")
-    eff_lining_code = lining_material_code or upper_spec_dict.get("lining_material_code") or ""
-    has_lining = bool(eff_lining_id or eff_lining_name)
-
-    lining_target_pieces = lining_pieces if lining_pieces else upper_pieces
+    # Tech Pack Lining Component Calculation (reuses Sandwich Die-Cut result when laminated)
+    lining_target_pieces = lining_pieces if lining_pieces else (sandwich_pieces if sandwich_res else upper_pieces)
     if lining_target_pieces:
-        lining_pieces_nest = [dict(p) for p in lining_target_pieces]
-        for lp in lining_pieces_nest:
-            lp["color"] = "#10b981"  # emerald green
-        l_form, l_roll_in, l_roll_mm, l_sheet_l, l_sheet_w = _resolve_mat_dims(
-            eff_lining_id, 54.0, 54.0 * INCH_TO_MM
-        )
-        if l_form == "sheet":
-            lining_res = _simulate_sheet_nesting(
-                pieces=lining_pieces_nest,
-                sheet_length_mm=l_sheet_l,
-                sheet_width_mm=l_sheet_w,
-                selvage_margin_mm=selvage_margin_mm,
-                kerf_mm=kerf_spacing_mm,
-                waste_pct=4.0,
-                cutting_direction="length_up",
-            )
+        if sandwich_res and not lining_pieces:
+            lining_res = sandwich_res
         else:
-            lining_res = _simulate_roll_nesting(
-                pieces=lining_pieces_nest,
-                roll_width_inches=l_roll_in,
-                roll_width_mm=l_roll_mm,
-                selvage_margin_mm=selvage_margin_mm,
-                kerf_mm=kerf_spacing_mm,
-                waste_pct=4.0,
-                visual_sample_length_mm=visual_sample_length_mm,
-                cutting_direction="length_up",
-                roll_length_meters=roll_length_meters,
+            lining_pieces_nest = [dict(p) for p in lining_target_pieces]
+            for lp in lining_pieces_nest:
+                lp["color"] = "#10b981"  # emerald green
+            l_form, l_roll_in, l_roll_mm, l_sheet_l, l_sheet_w = _resolve_mat_dims(
+                eff_lining_id, 54.0, 54.0 * INCH_TO_MM
             )
+            if l_form == "sheet":
+                lining_res = _simulate_sheet_nesting(
+                    pieces=lining_pieces_nest,
+                    sheet_length_mm=l_sheet_l,
+                    sheet_width_mm=l_sheet_w,
+                    selvage_margin_mm=selvage_margin_mm,
+                    kerf_mm=kerf_spacing_mm,
+                    waste_pct=4.0,
+                    cutting_direction="length_up",
+                )
+            else:
+                lining_res = _simulate_roll_nesting(
+                    pieces=lining_pieces_nest,
+                    roll_width_inches=l_roll_in,
+                    roll_width_mm=l_roll_mm,
+                    selvage_margin_mm=selvage_margin_mm,
+                    kerf_mm=kerf_spacing_mm,
+                    waste_pct=4.0,
+                    visual_sample_length_mm=visual_sample_length_mm,
+                    cutting_direction="length_up",
+                    roll_length_meters=roll_length_meters,
+                )
         lining_entry = {
             "material_id": eff_lining_id or "lining_default",
             "material_name": eff_lining_name or "Upper Footwear Lining (54\" Roll)",
             "material_code": eff_lining_code or "LINING-54",
-            "placement": "Upper Lining",
+            "placement": "Sandwich Lining Layer" if (sandwich_res and not lining_pieces) else "Upper Lining",
             "is_lining": True,
+            "is_sandwich_layer": bool(sandwich_res and not lining_pieces),
             "pieces_count": len(lining_target_pieces),
             "pieces": [
                 {
@@ -614,9 +769,9 @@ def simulate_nesting(
                 for p in lining_target_pieces
             ],
             "consumption_per_pair": lining_res["consumption_per_pair"],
-            "consumption_unit": "meter",
+            "consumption_unit": lining_res.get("consumption_unit", "meter"),
             "yield_per_unit": lining_res["yield_per_unit"],
-            "yield_unit_label": "pairs / meter",
+            "yield_unit_label": lining_res.get("yield_unit_label", "pairs / meter"),
             "net_area_sqcm_per_pair": lining_res["net_area_sqcm_per_pair"],
             "utilization_pct": lining_res["utilization_pct"],
             "waste_pct": lining_res["waste_pct"],
@@ -626,49 +781,49 @@ def simulate_nesting(
         if has_lining:
             material_breakdowns.append(lining_entry)
 
-    # Tech Pack Canvas Backing / Reinforcement Calculation
-    eff_canvas_id = upper_spec_dict.get("canvas_material_id")
-    eff_canvas = canvas_backing or upper_spec_dict.get("canvas_material_name") or upper_spec_dict.get("canvas_backing") or ""
-    eff_canvas_code = upper_spec_dict.get("canvas_material_code") or "CANVAS-48"
-    has_canvas = bool(eff_canvas_id or (eff_canvas and eff_canvas.strip()))
-    canvas_target_pieces = canvas_pieces if canvas_pieces else upper_pieces
+    # Tech Pack Canvas Backing / Reinforcement Calculation (reuses Sandwich Die-Cut result when laminated)
+    canvas_target_pieces = canvas_pieces if canvas_pieces else (sandwich_pieces if sandwich_res else upper_pieces)
     if canvas_target_pieces:
-        canvas_pieces_nest = [dict(p) for p in canvas_target_pieces]
-        for cp in canvas_pieces_nest:
-            cp["color"] = "#f59e0b"  # amber
-        c_form, c_roll_in, c_roll_mm, c_sheet_l, c_sheet_w = _resolve_mat_dims(
-            eff_canvas_id, 48.0, 48.0 * INCH_TO_MM
-        )
-        if c_form == "sheet":
-            canvas_res = _simulate_sheet_nesting(
-                pieces=canvas_pieces_nest,
-                sheet_length_mm=c_sheet_l,
-                sheet_width_mm=c_sheet_w,
-                selvage_margin_mm=selvage_margin_mm,
-                kerf_mm=kerf_spacing_mm,
-                waste_pct=3.0,
-                cutting_direction="length_up",
-            )
+        if sandwich_res and not canvas_pieces:
+            canvas_res = sandwich_res
         else:
-            canvas_res = _simulate_roll_nesting(
-                pieces=canvas_pieces_nest,
-                roll_width_inches=c_roll_in,
-                roll_width_mm=c_roll_mm,
-                selvage_margin_mm=selvage_margin_mm,
-                kerf_mm=kerf_spacing_mm,
-                waste_pct=3.0,
-                visual_sample_length_mm=visual_sample_length_mm,
-                cutting_direction="length_up",
-                roll_length_meters=roll_length_meters,
+            canvas_pieces_nest = [dict(p) for p in canvas_target_pieces]
+            for cp in canvas_pieces_nest:
+                cp["color"] = "#f59e0b"  # amber
+            c_form, c_roll_in, c_roll_mm, c_sheet_l, c_sheet_w = _resolve_mat_dims(
+                eff_canvas_id, 48.0, 48.0 * INCH_TO_MM
             )
+            if c_form == "sheet":
+                canvas_res = _simulate_sheet_nesting(
+                    pieces=canvas_pieces_nest,
+                    sheet_length_mm=c_sheet_l,
+                    sheet_width_mm=c_sheet_w,
+                    selvage_margin_mm=selvage_margin_mm,
+                    kerf_mm=kerf_spacing_mm,
+                    waste_pct=3.0,
+                    cutting_direction="length_up",
+                )
+            else:
+                canvas_res = _simulate_roll_nesting(
+                    pieces=canvas_pieces_nest,
+                    roll_width_inches=c_roll_in,
+                    roll_width_mm=c_roll_mm,
+                    selvage_margin_mm=selvage_margin_mm,
+                    kerf_mm=kerf_spacing_mm,
+                    waste_pct=3.0,
+                    visual_sample_length_mm=visual_sample_length_mm,
+                    cutting_direction="length_up",
+                    roll_length_meters=roll_length_meters,
+                )
         canvas_entry = {
             "material_id": eff_canvas_id or (f"canvas_{eff_canvas.lower().replace(' ', '_')}" if eff_canvas else "canvas_backing_default"),
             "material_name": f"Canvas / Interlining: {eff_canvas}" if eff_canvas else "Upper Canvas Reinforcement Backing (48\" Roll)",
             "material_code": eff_canvas_code,
-            "placement": "Upper Reinforcement Backing",
+            "placement": "Sandwich Middle Reinforcement" if (sandwich_res and not canvas_pieces) else "Upper Reinforcement Backing",
             "specification": eff_canvas or "Cotton / Drill Canvas",
             "is_canvas": True,
-            "pieces_count": len(upper_pieces),
+            "is_sandwich_layer": bool(sandwich_res and not canvas_pieces),
+            "pieces_count": len(canvas_target_pieces),
             "pieces": [
                 {
                     "piece_id": f"cv_{p.get('piece_id')}",
@@ -681,12 +836,12 @@ def simulate_nesting(
                     "svg_polygon": p.get("svg_polygon") or p.get("svg_path"),
                     "svg_path": p.get("svg_path") or p.get("svg_polygon"),
                 }
-                for p in upper_pieces
+                for p in canvas_target_pieces
             ],
             "consumption_per_pair": canvas_res["consumption_per_pair"],
-            "consumption_unit": "meter",
+            "consumption_unit": canvas_res.get("consumption_unit", "meter"),
             "yield_per_unit": canvas_res["yield_per_unit"],
-            "yield_unit_label": "pairs / meter",
+            "yield_unit_label": canvas_res.get("yield_unit_label", "pairs / meter"),
             "net_area_sqcm_per_pair": canvas_res["net_area_sqcm_per_pair"],
             "utilization_pct": canvas_res["utilization_pct"],
             "waste_pct": canvas_res["waste_pct"],
@@ -931,6 +1086,7 @@ def simulate_nesting(
 
     base_res["component_breakdown"] = component_breakdown
     base_res["material_breakdown"] = material_breakdowns
+    base_res["sandwich_summary"] = sandwich_summary
     return base_res
 
 

@@ -102,8 +102,8 @@ const FACTORY_PRESETS_DEFAULT = [
     yield_unit: "pairs / sheet",
     standard_consumption: 0.0385,
     consumption_unit: "sheet",
-    note: "Factory Die-Cut Standard (26 prs/sheet) — locked",
-    active: true,
+    note: "Factory Die-Cut Standard (26 prs/sheet) — editable",
+    active: false,
   },
   {
     component: "standard_bottom_covering",
@@ -114,8 +114,8 @@ const FACTORY_PRESETS_DEFAULT = [
     yield_unit: "pairs / meter",
     standard_consumption: 0.125,
     consumption_unit: "meter",
-    note: "Factory Standard (8 prs/meter) — locked",
-    active: true,
+    note: "Factory Standard (8 prs/meter) — editable",
+    active: false,
   },
   {
     component: "standard_eva_cushion",
@@ -303,12 +303,85 @@ export default function PatternYieldModal({
   // Background scanner mode (Dark bed with contrast pattern vs Light bed)
   const [backgroundMode, setBackgroundMode] = useState("dark");
 
+  const normalizePreset = (p, idx = 0) => {
+    const key = p.component_key || p.component || "";
+    const fallback =
+      FACTORY_PRESETS_DEFAULT.find((d) => {
+        if (key.includes("insole")) return d.component === "standard_insole";
+        if (key.includes("socks") || key.includes("bottom") || key.includes("covering")) return d.component === "standard_bottom_covering";
+        if (key.includes("eva") || key.includes("cushion")) return d.component === "standard_eva_cushion";
+        return false;
+      }) || FACTORY_PRESETS_DEFAULT[idx] || FACTORY_PRESETS_DEFAULT[0];
+
+    const y = p.standard_yield ?? p.yield_per_unit ?? fallback.standard_yield;
+    const c = p.standard_consumption ?? p.consumption_per_pair ?? fallback.standard_consumption;
+    const yUnit = p.yield_unit || p.yield_unit_label || fallback.yield_unit;
+    const cUnit = p.consumption_unit || fallback.consumption_unit;
+
+    return {
+      ...fallback,
+      ...p,
+      component: p.component || fallback.component,
+      component_key: p.component_key || p.component || fallback.component,
+      standard_yield: y,
+      yield_per_unit: y,
+      standard_consumption: c,
+      consumption_per_pair: c,
+      yield_unit: yUnit,
+      yield_unit_label: yUnit,
+      consumption_unit: cUnit,
+      active: p.active === true,
+    };
+  };
+
   // Standard factory presets (Insole, Socks covering, EVA) synced with Tech Pack & Material Master
-  const [factoryPresets, setFactoryPresets] = useState(
-    sample?.yield_spec?.standard_presets?.length > 0
-      ? sample.yield_spec.standard_presets
-      : FACTORY_PRESETS_DEFAULT
-  );
+  const [factoryPresets, setFactoryPresets] = useState(() => {
+    const saved = sample?.yield_spec?.standard_presets;
+    if (Array.isArray(saved) && saved.length > 0) {
+      const filtered = saved.filter(
+        (p) => (p.component_key || p.component) !== "outsole_ready"
+      );
+      if (filtered.length > 0) return filtered.map((p, i) => normalizePreset(p, i));
+    }
+    return FACTORY_PRESETS_DEFAULT.map((p, i) => normalizePreset(p, i));
+  });
+
+  const resolvePresetDimensions = (foundMat, preset) => {
+    let resolvedSpec = preset.sheet_spec || "";
+    let resolvedType = preset.material_type;
+    let resolvedYieldUnit = preset.yield_unit;
+    let resolvedConsUnit = preset.consumption_unit;
+
+    if (!foundMat) {
+      return { resolvedSpec, resolvedType, resolvedYieldUnit, resolvedConsUnit };
+    }
+
+    const u = foundMat.dimension_unit || "inch";
+    if (foundMat.material_form === "sheet") {
+      if (foundMat.sheet_width || foundMat.sheet_height) {
+        const w = foundMat.sheet_width || 40;
+        const h = foundMat.sheet_height || 60;
+        resolvedSpec = `${w} × ${h} ${u} Sheet`;
+      } else if (foundMat.width_mm || foundMat.height_mm) {
+        resolvedSpec = `${Math.round(foundMat.width_mm || 1016)} × ${Math.round(foundMat.height_mm || 1524)} mm Sheet`;
+      } else {
+        resolvedSpec = `40 × 60 ${u} Sheet`;
+      }
+      resolvedType = "sheet";
+      resolvedYieldUnit = "pairs / sheet";
+      resolvedConsUnit = "sheet";
+    } else if (foundMat.roll_width || foundMat.width_mm) {
+      const lenPart = foundMat.roll_length ? ` × ${foundMat.roll_length}m` : " Roll";
+      resolvedSpec = foundMat.roll_width
+        ? `${foundMat.roll_width} ${u}${lenPart}`
+        : `${Math.round(foundMat.width_mm)} mm${lenPart}`;
+      resolvedType = "roll";
+      resolvedYieldUnit = "pairs / meter";
+      resolvedConsUnit = "meter";
+    }
+
+    return { resolvedSpec, resolvedType, resolvedYieldUnit, resolvedConsUnit };
+  };
 
   useEffect(() => {
     const ins = sample?.insole_spec || {};
@@ -321,8 +394,12 @@ export default function PatternYieldModal({
         matName: ins.base_board_material_name || (ins.base_board === "cellulose_board" ? "Cellulose Insole Board" : ""),
       },
       standard_bottom_covering: {
-        matId: socksIsMatching ? (upp.primary_material_id || "") : (ins.socks_material_id || ""),
-        matName: socksIsMatching ? (upp.primary_material_name || "") : (ins.socks_material_name || ""),
+        matId: socksIsMatching
+          ? (upp.upper_top_material_id || upp.materials?.[0]?.material_id || "")
+          : (ins.socks_material_id || ""),
+        matName: socksIsMatching
+          ? (upp.upper_top_material_name || upp.materials?.[0]?.material_name || "")
+          : (ins.socks_material_name || ""),
       },
       standard_eva_cushion: {
         matId: ins.cushioning_material_id || "",
@@ -334,42 +411,26 @@ export default function PatternYieldModal({
       prev.map((preset) => {
         const tp = techPackMap[preset.component];
         if (!tp) return preset;
-        const effectiveMatId = preset.material_id || tp.matId;
-        const effectiveMatName = preset.material_id ? (preset.material_name || tp.matName) : (tp.matName || preset.material_name);
+        const effectiveMatId = tp.matId || preset.material_id;
+        const effectiveMatName = tp.matId ? (tp.matName || preset.material_name) : (tp.matName || preset.material_name);
         const foundMat =
           materialsList.find((m) => effectiveMatId && (m.id === effectiveMatId || m._id === effectiveMatId)) ||
           materialsList.find((m) => effectiveMatName && m.name?.toLowerCase() === effectiveMatName.toLowerCase());
 
         const resolvedName = foundMat?.name || effectiveMatName || "";
-        let resolvedSpec = preset.sheet_spec;
-        let resolvedType = preset.material_type;
-        let resolvedYieldUnit = preset.yield_unit;
-        let resolvedConsUnit = preset.consumption_unit;
-
-        if (foundMat) {
-          const u = foundMat.dimension_unit || "inch";
-          if (foundMat.material_form === "sheet" && (foundMat.sheet_width || foundMat.sheet_height)) {
-            const w = foundMat.sheet_width || 40;
-            const h = foundMat.sheet_height || 60;
-            resolvedSpec = `${w} × ${h} ${u} Sheet`;
-            resolvedType = "sheet";
-            resolvedYieldUnit = "pairs / sheet";
-            resolvedConsUnit = "sheet";
-          } else if (foundMat.roll_width) {
-            const lenPart = foundMat.roll_length ? ` × ${foundMat.roll_length}m` : " Roll";
-            resolvedSpec = `${foundMat.roll_width} ${u}${lenPart}`;
-            resolvedType = "roll";
-            resolvedYieldUnit = "pairs / meter";
-            resolvedConsUnit = "meter";
-          }
-        }
+        const {
+          resolvedSpec,
+          resolvedType,
+          resolvedYieldUnit,
+          resolvedConsUnit,
+        } = resolvePresetDimensions(foundMat, preset);
 
         return {
           ...preset,
           material_id: foundMat?.id || foundMat?._id || effectiveMatId || null,
           material_name: resolvedName,
           material_code: foundMat?.code || preset.material_code || null,
-          sheet_spec: preset.active ? resolvedSpec : (preset.sheet_spec || resolvedSpec),
+          sheet_spec: foundMat ? resolvedSpec : (preset.sheet_spec || resolvedSpec),
           material_type: resolvedType,
           yield_unit: resolvedYieldUnit,
           consumption_unit: resolvedConsUnit,
@@ -405,9 +466,31 @@ export default function PatternYieldModal({
   const techPackMaterials = (() => {
     const list = [];
     const seen = new Set();
+    const isSandwich = (sample?.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut";
+
+    if (isSandwich) {
+      const topMat = (Array.isArray(sample?.upper_spec?.materials) ? sample.upper_spec.materials[0] : null) || {};
+      const topId = topMat.material_id || sample?.upper_spec?.upper_top_material_id || null;
+      const topName = topMat.material_name || sample?.upper_spec?.upper_top_material_name || "Upper Top";
+      const canvasName = sample?.upper_spec?.canvas_material_name || sample?.upper_spec?.canvas_backing || "";
+      const liningName = sample?.upper_spec?.lining_material_name || "";
+      const stackParts = [topName, canvasName, liningName].filter(Boolean);
+      if (topId || topName) {
+        if (topId) seen.add(topId);
+        list.push({
+          material_id: topId,
+          material_name: stackParts.join(" + "),
+          material_code: topMat.material_code || sample?.upper_spec?.upper_top_material_code || "SANDWICH",
+          placement: "Sandwich Stack",
+          color: topMat.color_to_develop || sample?.upper_spec?.upper_color_to_develop || "",
+          component: "upper",
+          is_sandwich_stack: true,
+        });
+      }
+    }
 
     if (Array.isArray(sample?.upper_spec?.materials)) {
-      sample.upper_spec.materials.forEach((m, idx) => {
+      sample.upper_spec.materials.slice(isSandwich ? 1 : 0).forEach((m, idx) => {
         if (m && (m.material_id || m.material_name)) {
           const key = m.material_id || `up_${idx}`;
           if (!seen.has(key)) {
@@ -416,7 +499,7 @@ export default function PatternYieldModal({
               material_id: m.material_id || null,
               material_name: m.material_name || "Upper Material",
               material_code: m.material_code || "",
-              placement: m.placement || "Upper Specification",
+              placement: m.placement || (isSandwich ? "Add-On Piece" : "Upper Specification"),
               color: m.color_to_develop || "",
               component: "upper",
             });
@@ -718,11 +801,17 @@ export default function PatternYieldModal({
       })
     );
   };
-  // Auto-assign default tech pack materials to pattern pieces if not yet assigned
+  // Auto-assign / re-sync tech pack materials to pattern pieces when unassigned or Tech Pack was edited
   useEffect(() => {
     if (patternPieces.length > 0 && techPackMaterials.length > 0) {
-      const hasUnassigned = patternPieces.some((p) => !p.material_id && !p.material_name);
-      if (hasUnassigned) {
+      const techPackNewer =
+        Boolean(sample?.updated_at && sample?.yield_spec?.calculated_at) &&
+        sample.updated_at > sample.yield_spec.calculated_at;
+      const validIds = new Set(techPackMaterials.map((m) => m.material_id).filter(Boolean));
+      const needsSync = patternPieces.some(
+        (p) => (!p.material_id && !p.material_name) || (techPackNewer && p.material_id && !validIds.has(p.material_id))
+      );
+      if (needsSync) {
         setPatternPieces((prev) =>
           prev.map((p, idx) => {
             if (!p.material_id && !p.material_name) {
@@ -735,12 +824,24 @@ export default function PatternYieldModal({
                 placement: assignedMat.placement,
               };
             }
+            if (techPackNewer && p.material_id && !validIds.has(p.material_id)) {
+              const matchedByPlacement =
+                techPackMaterials.find((m) => m.placement && m.placement === p.placement) ||
+                techPackMaterials[0];
+              return {
+                ...p,
+                material_id: matchedByPlacement.material_id,
+                material_name: matchedByPlacement.material_name,
+                material_code: matchedByPlacement.material_code,
+                placement: matchedByPlacement.placement,
+              };
+            }
             return p;
           })
         );
       }
     }
-  }, [patternPieces.length, techPackMaterials.length]);
+  }, [patternPieces.length, techPackMaterials.length, sample?.updated_at]);
 
   const [sheetLengthMm, setSheetLengthMm] = useState(sample?.yield_spec?.sheet_length_mm || 1524.0);
   const [sheetWidthMm, setSheetWidthMm] = useState(sample?.yield_spec?.sheet_width_mm || 1016.0);
@@ -795,16 +896,30 @@ export default function PatternYieldModal({
     }
   };
 
-  // Auto-fill material from upper spec if present
+  const lastSyncedSampleStampRef = useRef(null);
+
+  // Auto-fill / re-sync primary material from upper spec when unset or Tech Pack was edited
   useEffect(() => {
-    if (!selectedMaterialId && sample?.upper_spec) {
-      const uMat = sample.upper_spec.materials?.[0] || {};
-      const targetId = uMat.material_id || sample.upper_spec.upper_top_material_id;
-      if (targetId) {
+    if (!sample?.upper_spec) return;
+    const uMat = sample.upper_spec.materials?.[0] || {};
+    const targetId = uMat.material_id || sample.upper_spec.upper_top_material_id;
+    if (!targetId) return;
+
+    const techPackNewer =
+      Boolean(sample?.updated_at && sample?.yield_spec?.calculated_at) &&
+      sample.updated_at > sample.yield_spec.calculated_at;
+    const stamp = `${sample.id || sample._id || ""}_${sample.updated_at || ""}`;
+
+    if (!selectedMaterialId) {
+      applyMaterialDimensions(targetId);
+      lastSyncedSampleStampRef.current = stamp;
+    } else if (techPackNewer && lastSyncedSampleStampRef.current !== stamp) {
+      lastSyncedSampleStampRef.current = stamp;
+      if (selectedMaterialId !== targetId) {
         applyMaterialDimensions(targetId);
       }
     }
-  }, [sample, selectedMaterialId, materialsList]);
+  }, [sample, materialsList]);
 
   // Compute effective roll width in mm
   const effectiveRollWidthMm =
@@ -1107,7 +1222,12 @@ export default function PatternYieldModal({
       if (res.data?.ok) {
         setYieldSpec(res.data.yield_spec);
         if (res.data.standard_strips) setStandardStrips(res.data.standard_strips);
-        if (res.data.yield_spec?.standard_presets) setFactoryPresets(res.data.yield_spec.standard_presets);
+        if (res.data.yield_spec?.standard_presets) {
+          const filtered = res.data.yield_spec.standard_presets.filter(
+            (p) => (p.component_key || p.component) !== "outsole_ready"
+          );
+          if (filtered.length > 0) setFactoryPresets(filtered.map((p, i) => normalizePreset(p, i)));
+        }
         if (onSaved) onSaved(res.data.sample);
       }
     } catch (err) {
@@ -1305,65 +1425,18 @@ export default function PatternYieldModal({
           {activeTab === "scan" && (
             <div className="space-y-6">
 
-              {/* REQUIREMENT 1: EXPECTED PIECES DEFINITION & MANAGEMENT BAR */}
-              <div className="bg-white border-2 border-slate-900 p-4 space-y-3 shadow-ind">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-[#C27842]" />
-                    <div>
-                      <h3 className="font-bold text-xs uppercase tracking-wider text-slate-900">
-                        Upper Pattern Components Specification
-                      </h3>
-                      <p className="text-[11px] text-slate-500 font-mono">
-                        Define expected pieces (Vamps, Quarters, Straps, Laces) and account for all pattern parts.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2 bg-slate-50 border border-slate-300 px-3 py-1 text-xs font-mono">
-                      <span className="text-[10px] uppercase font-bold text-slate-500">Expected Pieces:</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="20"
-                        value={expectedPiecesCount}
-                        onChange={(e) => setExpectedPiecesCount(parseInt(e.target.value) || 1)}
-                        className="w-12 font-bold text-center border-b border-slate-400 bg-transparent focus:outline-none focus:border-slate-900"
-                      />
-                    </div>
-
-                    <div className={`px-2.5 py-1 text-xs font-mono font-bold border ${
-                      isPiecesCountMatched 
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                        : "bg-amber-50 text-amber-800 border-amber-300"
-                    }`}>
-                      {totalDefinedPiecesCount} Defined / {expectedPiecesCount} Expected 
-                      {isPiecesCountMatched ? " (Complete)" : ` (${Math.abs(expectedPiecesCount - totalDefinedPiecesCount)} pending)`}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowAddPieceModal(true)}
-                      className="bg-slate-900 hover:bg-slate-800 text-white font-bold uppercase text-xs py-1.5 px-3 border border-slate-900 flex items-center gap-1.5 shadow-ind"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Add Component Piece</span>
-                    </button>
-                  </div>
+              {/* Compact Scanner Controls Bar */}
+              <div className="bg-white border-2 border-slate-900 px-4 py-2.5 shadow-ind flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500 text-[11px] uppercase">Units:</span>
+                  <span className="px-2 py-0.5 bg-slate-100 font-bold border border-slate-300 text-slate-800">
+                    {measurementUnit.toUpperCase()} · {areaUnit}
+                  </span>
                 </div>
 
-                {/* Quick Unit and Contrast Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono pt-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-500 text-[11px] uppercase">Active Measuring Unit:</span>
-                    <span className="px-2 py-0.5 bg-slate-100 font-bold border border-slate-300 text-slate-800">
-                      Linear: {measurementUnit.toUpperCase()} · Area: {areaUnit}
-                    </span>
-                  </div>
-
+                <div className="flex flex-wrap items-center gap-3">
                   {/* Dark Bed vs Light Bed Selector */}
-                  <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 border border-slate-300">
+                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 border border-slate-300">
                     <button
                       type="button"
                       onClick={() => setBackgroundMode("dark")}
@@ -1374,7 +1447,7 @@ export default function PatternYieldModal({
                       }`}
                     >
                       <Moon className="w-3 h-3 text-amber-300" />
-                      <span>Dark Bed (Contrast Pattern)</span>
+                      <span>Dark Bed</span>
                     </button>
 
                     <button
@@ -1390,6 +1463,15 @@ export default function PatternYieldModal({
                       <span>Light Bed</span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAddPieceModal(true)}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold uppercase text-xs py-1.5 px-3 border border-slate-900 flex items-center gap-1.5 shadow-ind"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Add Component Piece</span>
+                  </button>
                 </div>
               </div>
 
@@ -1412,48 +1494,58 @@ export default function PatternYieldModal({
                     </span>
                   </button>
 
-                  {hasLining && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveScanCategory("lining")}
-                      className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border transition ${
-                        activeScanCategory === "lining"
-                          ? "bg-slate-900 text-white border-slate-900 shadow-sm"
-                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      <span>Lining Patterns</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                        patternPieces.some((p) => p.component === "lining") ? "bg-emerald-600 text-white" : "bg-amber-100 text-amber-900 font-bold"
-                      }`}>
-                        {patternPieces.filter((p) => p.component === "lining").length > 0
-                          ? `${patternPieces.filter((p) => p.component === "lining").length} scanned`
-                          : "Scan Required"}
+                  {(sample?.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut" ? (
+                    (hasLining || hasCanvas) && (
+                      <span className="px-2.5 py-1 text-[10px] font-mono font-bold bg-emerald-50 border border-emerald-300 text-emerald-800">
+                        Sandwich Cut: {hasCanvas ? "Reinforcement + " : ""}{hasLining ? "Lining " : ""}included in Upper Pattern
                       </span>
-                    </button>
-                  )}
+                    )
+                  ) : (
+                    <>
+                      {hasLining && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveScanCategory("lining")}
+                          className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border transition ${
+                            activeScanCategory === "lining"
+                              ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                          <span>Lining Patterns</span>
+                          <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                            patternPieces.some((p) => p.component === "lining") ? "bg-emerald-600 text-white" : "bg-amber-100 text-amber-900 font-bold"
+                          }`}>
+                            {patternPieces.filter((p) => p.component === "lining").length > 0
+                              ? `${patternPieces.filter((p) => p.component === "lining").length} scanned`
+                              : "Scan Required"}
+                          </span>
+                        </button>
+                      )}
 
-                  {hasCanvas && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveScanCategory("canvas")}
-                      className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border transition ${
-                        activeScanCategory === "canvas"
-                          ? "bg-slate-900 text-white border-slate-900 shadow-sm"
-                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                      <span>Canvas & Reinforcements</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                        patternPieces.some((p) => p.component === "canvas_backing" || p.component === "canvas") ? "bg-amber-600 text-white" : "bg-amber-100 text-amber-900 font-bold"
-                      }`}>
-                        {patternPieces.filter((p) => p.component === "canvas_backing" || p.component === "canvas").length > 0
-                          ? `${patternPieces.filter((p) => p.component === "canvas_backing" || p.component === "canvas").length} scanned`
-                          : "Scan Required"}
-                      </span>
-                    </button>
+                      {hasCanvas && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveScanCategory("canvas")}
+                          className={`px-3 py-1.5 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border transition ${
+                            activeScanCategory === "canvas"
+                              ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                          <span>Canvas &amp; Reinforcements</span>
+                          <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                            patternPieces.some((p) => p.component === "canvas_backing" || p.component === "canvas") ? "bg-amber-600 text-white" : "bg-amber-100 text-amber-900 font-bold"
+                          }`}>
+                            {patternPieces.filter((p) => p.component === "canvas_backing" || p.component === "canvas").length > 0
+                              ? `${patternPieces.filter((p) => p.component === "canvas_backing" || p.component === "canvas").length} scanned`
+                              : "Scan Required"}
+                          </span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -1742,39 +1834,94 @@ export default function PatternYieldModal({
                                     <span><strong className="text-[#C27842]">{p.pieces_per_pair || 2} pcs/pair</strong></span>
                                   </div>
 
-                                  {/* Tech Pack Material Assignment */}
-                                  <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono pt-1 border-t border-slate-100">
-                                    <span className="text-slate-600 font-bold uppercase flex items-center gap-1">
-                                      <Layers className="w-3 h-3 text-[#C27842]" />
-                                      <span>Tech Pack Material:</span>
-                                    </span>
-                                    <SearchableSelect
-                                      value={p.material_id || p.material_name || ""}
-                                      onChange={(val) => handlePieceMaterialChange(p.piece_id, val)}
-                                      options={[
-                                        { id: "", label: "-- Assign Tech Pack Material --" },
-                                        ...techPackMaterials.map((tm, tIdx) => ({
-                                          id: tm.material_id || tm.material_name || `tp_${tIdx}`,
-                                          label: `${tm.placement}: ${tm.material_code ? `[${tm.material_code}] ` : ""}${tm.material_name}`,
-                                        })),
-                                        ...materialsList.map((m) => ({
-                                          id: m.id || m._id,
-                                          label: `[${m.code || "MAT"}] ${m.name} (${m.material_form || "roll"})`,
-                                        })),
-                                      ]}
-                                      getKey={(o) => o.id}
-                                      getLabel={(o) => o.label}
-                                      placeholder="Type to search material..."
-                                      className="min-w-[210px] max-w-[270px]"
-                                      inputClassName="!text-[10px] !py-1 !px-2 bg-amber-50/50 font-bold"
-                                    />
+                                  {/* Cut Mode & Material Assignment (Uncluttered Sandwich vs Add-On) */}
+                                  {(() => {
+                                    const isSandwichSample = (sample?.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut";
+                                    const isUpperComp = (p.component || "upper") === "upper";
+                                    const effectiveRole = p.cut_role || (isSandwichSample && isUpperComp ? "sandwich_cut" : "standalone_addon");
+                                    const isSandwichPiece = effectiveRole === "sandwich_cut";
+                                    const hasReinforcement = Boolean(sample?.upper_spec?.canvas_material_name || sample?.upper_spec?.canvas_backing);
+                                    const hasLiningLayer = Boolean(sample?.upper_spec?.lining_material_name);
 
-                                    {p.material_name && (
-                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.2 bg-slate-100 border border-slate-300 text-slate-700 text-[9px] font-bold rounded">
-                                        {p.placement ? `${p.placement}: ` : ""}{p.material_name}
-                                      </span>
-                                    )}
-                                  </div>
+                                    return (
+                                      <div className="space-y-1.5 pt-1 border-t border-slate-100 text-[10px] font-mono">
+                                        {isSandwichSample && isUpperComp && (
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <div className="inline-flex border border-slate-300 bg-slate-100 p-0.5">
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handlePieceChange(p.piece_id, "cut_role", "sandwich_cut");
+                                                }}
+                                                className={`px-2 py-0.5 font-bold transition ${
+                                                  isSandwichPiece
+                                                    ? "bg-emerald-700 text-white"
+                                                    : "text-slate-600 hover:text-slate-900"
+                                                }`}
+                                              >
+                                                Sandwich Die-Cut
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handlePieceChange(p.piece_id, "cut_role", "standalone_addon");
+                                                }}
+                                                className={`px-2 py-0.5 font-bold transition ${
+                                                  !isSandwichPiece
+                                                    ? "bg-amber-600 text-white"
+                                                    : "text-slate-600 hover:text-slate-900"
+                                                }`}
+                                              >
+                                                Separate Add-On
+                                              </button>
+                                            </div>
+
+                                            {isSandwichPiece && (
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-bold">
+                                                <Layers className="w-3 h-3" />
+                                                <span>
+                                                  Laminated: Top
+                                                  {hasReinforcement ? " + Reinforcement" : ""}
+                                                  {hasLiningLayer ? " + Lining" : ""}
+                                                </span>
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {(!isSandwichSample || !isUpperComp || !isSandwichPiece) && (
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-slate-600 font-bold uppercase flex items-center gap-1">
+                                              <Layers className="w-3 h-3 text-[#C27842]" />
+                                              <span>Material:</span>
+                                            </span>
+                                            <SearchableSelect
+                                              value={p.material_id || p.material_name || ""}
+                                              onChange={(val) => handlePieceMaterialChange(p.piece_id, val)}
+                                              options={[
+                                                { id: "", label: "-- Assign Material --" },
+                                                ...techPackMaterials.map((tm, tIdx) => ({
+                                                  id: tm.material_id || tm.material_name || `tp_${tIdx}`,
+                                                  label: `${tm.placement}: ${tm.material_code ? `[${tm.material_code}] ` : ""}${tm.material_name}`,
+                                                })),
+                                                ...materialsList.map((m) => ({
+                                                  id: m.id || m._id,
+                                                  label: `[${m.code || "MAT"}] ${m.name} (${m.material_form || "roll"})`,
+                                                })),
+                                              ]}
+                                              getKey={(o) => o.id}
+                                              getLabel={(o) => o.label}
+                                              placeholder="Type to search material..."
+                                              className="min-w-[210px] max-w-[270px]"
+                                              inputClassName="!text-[10px] !py-1 !px-2 bg-amber-50/50 font-bold"
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
 
                                   {/* Stretch Cutting Direction Override */}
                                   <div className="flex items-center gap-2 text-[10px] font-mono">
@@ -2318,14 +2465,9 @@ export default function PatternYieldModal({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                   <div className="flex items-center gap-2">
                     <Bookmark className="w-4 h-4 text-emerald-600" />
-                    <div>
-                      <h3 className="font-bold text-xs uppercase tracking-wider text-slate-900">
-                        Standard Factory Presets (Insole & Bottom Covering)
-                      </h3>
-                      <p className="text-[11px] text-slate-500 font-mono">
-                        Regular die-cut insole board and bottom covering have fixed factory standards — no scanning needed.
-                      </p>
-                    </div>
+                    <h3 className="font-bold text-xs uppercase tracking-wider text-slate-900">
+                      Insole &amp; Bottom Covering
+                    </h3>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -2385,25 +2527,12 @@ export default function PatternYieldModal({
                                     if (!foundMat) {
                                       return { ...p, material_id: null, material_name: "", material_code: null };
                                     }
-                                    const u = foundMat.dimension_unit || "inch";
-                                    let resolvedSpec = p.sheet_spec;
-                                    let resolvedType = p.material_type;
-                                    let resolvedYieldUnit = p.yield_unit;
-                                    let resolvedConsUnit = p.consumption_unit;
-                                    if (foundMat.material_form === "sheet" && (foundMat.sheet_width || foundMat.sheet_height)) {
-                                      const w = foundMat.sheet_width || 40;
-                                      const h = foundMat.sheet_height || 60;
-                                      resolvedSpec = `${w} × ${h} ${u} Sheet`;
-                                      resolvedType = "sheet";
-                                      resolvedYieldUnit = "pairs / sheet";
-                                      resolvedConsUnit = "sheet";
-                                    } else if (foundMat.roll_width) {
-                                      const lenPart = foundMat.roll_length ? ` × ${foundMat.roll_length}m` : " Roll";
-                                      resolvedSpec = `${foundMat.roll_width} ${u}${lenPart}`;
-                                      resolvedType = "roll";
-                                      resolvedYieldUnit = "pairs / meter";
-                                      resolvedConsUnit = "meter";
-                                    }
+                                    const {
+                                      resolvedSpec,
+                                      resolvedType,
+                                      resolvedYieldUnit,
+                                      resolvedConsUnit,
+                                    } = resolvePresetDimensions(foundMat, p);
                                     return {
                                       ...p,
                                       material_id: foundMat.id || foundMat._id,
@@ -2511,7 +2640,15 @@ export default function PatternYieldModal({
                                 const c = y > 0 ? parseFloat((1.0 / y).toFixed(4)) : 0;
                                 setFactoryPresets((prev) =>
                                   prev.map((p, i) =>
-                                    i === idx ? { ...p, standard_yield: y, standard_consumption: c } : p
+                                    i === idx
+                                      ? {
+                                          ...p,
+                                          standard_yield: y,
+                                          yield_per_unit: y,
+                                          standard_consumption: c,
+                                          consumption_per_pair: c,
+                                        }
+                                      : p
                                   )
                                 );
                               }}
@@ -2532,7 +2669,15 @@ export default function PatternYieldModal({
                                 const y = c > 0 ? parseFloat((1.0 / c).toFixed(2)) : 0;
                                 setFactoryPresets((prev) =>
                                   prev.map((p, i) =>
-                                    i === idx ? { ...p, standard_consumption: c, standard_yield: y } : p
+                                    i === idx
+                                      ? {
+                                          ...p,
+                                          standard_consumption: c,
+                                          consumption_per_pair: c,
+                                          standard_yield: y,
+                                          yield_per_unit: y,
+                                        }
+                                      : p
                                   )
                                 );
                               }}
@@ -3317,19 +3462,25 @@ export default function PatternYieldModal({
                   <div className="lg:col-span-8 space-y-4">
                     {/* Multi-Material Breakdown Lines from Tech Pack */}
                     {Array.isArray(yieldSpec?.material_breakdown) && yieldSpec.material_breakdown.length > 0 ? (
-                      yieldSpec.material_breakdown.map((mb, mIdx) => {
+                      yieldSpec.material_breakdown
+                        .filter((mb) => !mb.is_sandwich_layer)
+                        .map((mb, mIdx) => {
                         const mbPrev = mb.visual_nesting_preview || yieldSpec?.visual_nesting_preview;
                         const mbItems = mbPrev?.placed_items || [];
                         const mbCanvasW = mbPrev?.canvas_width_mm || 1371.6;
                         const mbCanvasH = mbPrev?.canvas_height_mm || 600.0;
                         const mbColor = mb.is_lining ? "#10b981" : mb.is_canvas ? "#f59e0b" : "#3b82f6";
+                        const sandwichLayersTitle =
+                          mb.is_sandwich_top && yieldSpec?.sandwich_summary?.layers?.length > 1
+                            ? `Sandwich Stack (${yieldSpec.sandwich_summary.layers.map((l) => l.material_name).join(" + ")})`
+                            : null;
 
                         return (
                           <div key={mIdx} className="bg-white border-2 border-slate-900 p-4 space-y-3 shadow-ind">
                             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
                               <span className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
                                 <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: mbColor }} />
-                                <span>1.{mIdx + 1} {mb.placement || (mb.is_lining ? "Upper Lining" : mb.is_canvas ? "Canvas Backing" : "Upper Top Material")}: {mb.material_name}</span>
+                                <span>1.{mIdx + 1} {sandwichLayersTitle || `${mb.placement || (mb.is_lining ? "Upper Lining" : mb.is_canvas ? "Canvas Backing" : "Upper Top Material")}: ${mb.material_name}`}</span>
                               </span>
                               <span className="text-[10px] font-mono px-2 py-0.5 bg-amber-100 text-amber-900 font-bold border border-amber-300">
                                 {mb.pieces_count} pieces ({mb.consumption_unit})
@@ -3656,6 +3807,30 @@ export default function PatternYieldModal({
                         </div>
                       </div>
                     ) : null}
+
+                    {/* Sandwich Lamination Stack Summary (when enabled) */}
+                    {yieldSpec?.sandwich_summary?.enabled && (
+                      <div className="bg-emerald-50/70 border-2 border-emerald-700 p-3.5 space-y-1.5 shadow-ind">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 pb-1.5">
+                          <span className="font-bold text-xs text-emerald-950 flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>
+                              Sandwich Laminated Die-Cut ({yieldSpec.sandwich_summary.layers_count}-Layer Stack)
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 bg-emerald-700 text-white font-bold">
+                            Effective Width: {yieldSpec.sandwich_summary.effective_width_inches}&quot; · {yieldSpec.sandwich_summary.consumption_per_pair} {yieldSpec.sandwich_summary.consumption_unit}/pr
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-[11px] font-mono text-emerald-900">
+                          {(yieldSpec.sandwich_summary.layers || []).map((ly, lIdx) => (
+                            <span key={lIdx} className="px-2 py-0.5 bg-white border border-emerald-300">
+                              <strong>{ly.layer}:</strong> {ly.material_name} ({ly.consumption_per_pair} {ly.consumption_unit}/pr)
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Line 2: Folded Laces */}
                     {standardStrips.length > 0 && (

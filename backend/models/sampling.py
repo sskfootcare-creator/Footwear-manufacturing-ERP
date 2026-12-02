@@ -47,6 +47,7 @@ class PatternPiece(BaseModel):
     material_name: Optional[str] = None
     material_code: Optional[str] = None
     placement: Optional[str] = None  # Tech pack placement: Primary, Secondary, Trim, Accent, Strap, Lining, etc.
+    cut_role: Optional[Literal["sandwich_cut", "standalone_addon"]] = None  # sandwich_cut = die-cut laminated stack; standalone_addon = cut separately
     area_sqcm: float = 0.0
     length_mm: float = 0.0
     width_mm: float = 0.0
@@ -148,6 +149,7 @@ class SampleYieldCalculation(BaseModel):
     standard_presets: List[Dict[str, Any]] = Field(default_factory=list)
     component_breakdown: Optional[Dict[str, Any]] = None
     material_breakdown: Optional[List[Dict[str, Any]]] = None
+    sandwich_summary: Optional[Dict[str, Any]] = None
     visual_nesting_preview: Optional[Dict[str, Any]] = None
     calculated_at: Optional[str] = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
@@ -208,9 +210,11 @@ class UpperSpec(BaseModel):
     canvas_material_name: Optional[str] = None
     canvas_material_code: Optional[str] = None
     canvas_backing: Optional[str] = ""
+    canvas_color: Optional[str] = ""
     lining_material_id: Optional[str] = None
     lining_material_name: Optional[str] = None
     lining_material_code: Optional[str] = None
+    lining_color: Optional[str] = ""
     cutting_operation: Literal[
         "folding", "die_cut", "both", "hand_scissors",
         "sandwich_die_cut", "sandwich_hand_cut", "individual_cut_fold"
