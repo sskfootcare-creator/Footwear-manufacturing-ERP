@@ -1708,6 +1708,7 @@ async def scan_sample_pattern(
         material_type="roll",
         roll_width_inches=54.0,
         standard_strips=standard_strips,
+        standard_presets=(sample.get("yield_spec") or {}).get("standard_presets"),
         upper_spec=u_spec,
         lining_material_id=u_spec.get("lining_material_id"),
         lining_material_name=u_spec.get("lining_material_name"),

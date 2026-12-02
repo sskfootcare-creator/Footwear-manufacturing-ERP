@@ -338,10 +338,22 @@ export default function PatternYieldModal({
   const [factoryPresets, setFactoryPresets] = useState(() => {
     const saved = sample?.yield_spec?.standard_presets;
     if (Array.isArray(saved) && saved.length > 0) {
-      const filtered = saved.filter(
-        (p) => (p.component_key || p.component) !== "outsole_ready"
-      );
-      if (filtered.length > 0) return filtered.map((p, i) => normalizePreset(p, i));
+      const filtered = saved
+        .filter((p) => (p.component_key || p.component) !== "outsole_ready")
+        .map((p, i) => normalizePreset(p, i));
+      // Ensure all 3 core presets (Insole, Socks, EVA) are present even if an older record omitted one
+      const merged = [...filtered];
+      FACTORY_PRESETS_DEFAULT.forEach((def, idx) => {
+        const hasIt = merged.some((m) => {
+          const k = (m.component_key || m.component || "").toLowerCase();
+          if (def.component === "standard_insole") return k.includes("insole");
+          if (def.component === "standard_bottom_covering") return k.includes("socks") || k.includes("bottom") || k.includes("covering");
+          if (def.component === "standard_eva_cushion") return k.includes("eva") || k.includes("cushion");
+          return false;
+        });
+        if (!hasIt) merged.push(normalizePreset(def, idx));
+      });
+      if (merged.length > 0) return merged;
     }
     return FACTORY_PRESETS_DEFAULT.map((p, i) => normalizePreset(p, i));
   });
