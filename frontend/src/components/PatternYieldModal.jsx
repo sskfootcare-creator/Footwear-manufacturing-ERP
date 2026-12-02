@@ -472,11 +472,8 @@ export default function PatternYieldModal({
       const topMat = (Array.isArray(sample?.upper_spec?.materials) ? sample.upper_spec.materials[0] : null) || {};
       const topId = topMat.material_id || sample?.upper_spec?.upper_top_material_id || null;
       const topName = topMat.material_name || sample?.upper_spec?.upper_top_material_name || "Upper Top";
-      const canvasName = sample?.upper_spec?.canvas_material_name || sample?.upper_spec?.canvas_backing || "";
-      const liningName = sample?.upper_spec?.lining_material_name || "";
-      const stackParts = [topName, canvasName, liningName].filter(Boolean);
       if (topId || topName) {
-        if (topId) seen.add(topId);
+        seen.add(`sw_${topId || topName}`);
         list.push({
           material_id: topId,
           material_name: topName,
@@ -492,14 +489,15 @@ export default function PatternYieldModal({
     if (Array.isArray(sample?.upper_spec?.materials)) {
       sample.upper_spec.materials.slice(isSandwich ? 1 : 0).forEach((m, idx) => {
         if (m && (m.material_id || m.material_name)) {
-          const key = m.material_id || `up_${idx}`;
+          const placeLabel = m.placement || (isSandwich ? `Add-On #${idx + 1}` : "Upper Specification");
+          const key = `${m.material_id || "up"}_${placeLabel}_${idx}`;
           if (!seen.has(key)) {
             seen.add(key);
             list.push({
               material_id: m.material_id || null,
               material_name: m.material_name || "Upper Material",
               material_code: m.material_code || "",
-              placement: m.placement || (isSandwich ? "Add-On Piece" : "Upper Specification"),
+              placement: placeLabel,
               color: m.color_to_develop || "",
               component: "upper",
             });
@@ -824,16 +822,31 @@ export default function PatternYieldModal({
       const validIds = new Set(techPackMaterials.map((m) => m.material_id).filter(Boolean));
       const needsSync = patternPieces.some((p) => {
         if (!p.material_id && !p.material_name) return true;
+        if (isSandwich && sandwichMat && (p.cut_role === "sandwich_cut" || (!p.cut_role && (p.component || "upper") === "upper"))) {
+          if (p.material_id !== sandwichMat.material_id || p.material_name !== sandwichMat.material_name) return true;
+        }
         if (isSandwich && p.cut_role === "standalone_addon" && addOnMats.length > 0) {
-          if (sandwichLayerIds.has(p.material_id) || p.material_id === sandwichMat?.material_id) return true;
+          if (sandwichLayerIds.has(p.material_id) || p.material_id === sandwichMat?.material_id || p.placement === "Sandwich Stack") return true;
         }
         return techPackNewer && p.material_id && !validIds.has(p.material_id);
       });
       if (needsSync) {
         setPatternPieces((prev) =>
           prev.map((p, idx) => {
+            if (isSandwich && sandwichMat && (p.cut_role === "sandwich_cut" || (!p.cut_role && (p.component || "upper") === "upper"))) {
+              if (p.material_id !== sandwichMat.material_id || p.material_name !== sandwichMat.material_name || p.placement !== "Sandwich Stack") {
+                return {
+                  ...p,
+                  cut_role: "sandwich_cut",
+                  material_id: sandwichMat.material_id,
+                  material_name: sandwichMat.material_name,
+                  material_code: sandwichMat.material_code,
+                  placement: "Sandwich Stack",
+                };
+              }
+            }
             if (isSandwich && p.cut_role === "standalone_addon" && addOnMats.length > 0) {
-              if (!p.material_id || sandwichLayerIds.has(p.material_id) || p.material_id === sandwichMat?.material_id) {
+              if (!p.material_id || sandwichLayerIds.has(p.material_id) || p.material_id === sandwichMat?.material_id || p.placement === "Sandwich Stack") {
                 const addMat = addOnMats[0];
                 return {
                   ...p,

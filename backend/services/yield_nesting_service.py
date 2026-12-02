@@ -666,11 +666,14 @@ def simulate_nesting(
     for p in addon_pieces:
         mid = p.get("material_id") or p.get("material_name") or "primary_upper"
         if mid not in distinct_materials:
+            p_place = p.get("placement")
+            if p_place == "Sandwich Stack":
+                p_place = "Add-On Piece"
             distinct_materials[mid] = {
                 "material_id": p.get("material_id"),
                 "material_name": p.get("material_name") or "Add-On Upper Material",
                 "material_code": p.get("material_code") or "",
-                "placement": p.get("placement") or p.get("component", "Add-On Upper"),
+                "placement": p_place or p.get("component", "Add-On Upper"),
                 "pieces": [],
             }
         distinct_materials[mid]["pieces"].append(p)
