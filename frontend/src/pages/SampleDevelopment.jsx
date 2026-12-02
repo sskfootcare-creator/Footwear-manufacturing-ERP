@@ -502,9 +502,15 @@ export default function SampleDevelopment() {
       {transferModalSample && (
         <TransferToStyleModal
           sample={transferModalSample}
-          onClose={() => setTransferModalSample(null)}
+          onClose={() => {
+            setTransferModalSample(null);
+            setPatternYieldModalSample(null);
+          }}
           onSuccess={(styleCode) => {
             setTransferModalSample(null);
+            setPatternYieldModalSample(null);
+            setDetailSample(null);
+            setEditorOpen(false);
             fetchSamples();
             alert(`Sample successfully transferred to Style Master with code: ${styleCode}! You can now view and edit it in Styles Master.`);
           }}
