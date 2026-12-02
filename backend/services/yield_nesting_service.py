@@ -71,6 +71,15 @@ STANDARD_FACTORY_PRESETS = [
 ]
 
 
+def _floor_yield(raw_val: float) -> float:
+    """Round yield down to whole pairs per unit when >= 1 (partial pairs cannot be cut)."""
+    if raw_val <= 0:
+        return 0.0
+    if raw_val >= 1.0:
+        return float(math.floor(raw_val))
+    return round(raw_val, 2)
+
+
 def calculate_standard_strip(
     strip: Optional[Dict[str, Any]] = None,
     roll_width_inches: float = 54.0,
@@ -421,7 +430,7 @@ def simulate_nesting(
     # Upper total consumption (nested pieces + laces/strips)
     strip_consumption = sum(st["consumption_per_pair"] for st in calculated_strips if st.get("component") == "upper")
     total_upper_consumption = round(base_res["consumption_per_pair"] + strip_consumption, 4)
-    total_upper_yield = round(1.0 / total_upper_consumption, 2) if total_upper_consumption > 0 else 0.0
+    total_upper_yield = _floor_yield(1.0 / total_upper_consumption) if total_upper_consumption > 0 else 0.0
 
     # Total pairs from specified roll length
     if material_type == "roll" and total_upper_consumption > 0:
@@ -478,7 +487,8 @@ def simulate_nesting(
     eff_canvas_id = upper_spec_dict.get("canvas_material_id")
     eff_canvas = canvas_backing or upper_spec_dict.get("canvas_material_name") or upper_spec_dict.get("canvas_backing") or ""
     eff_canvas_code = upper_spec_dict.get("canvas_material_code") or "CANVAS-48"
-    has_canvas = bool(eff_canvas_id or (eff_canvas and eff_canvas.strip()))
+    is_2_layer_sandwich = is_sandwich_mode and (upper_spec_dict.get("sandwich_layers") == "2_layer")
+    has_canvas = False if is_2_layer_sandwich else bool(eff_canvas_id or (eff_canvas and eff_canvas.strip()))
 
     all_upper_src = upper_pieces if upper_pieces else pieces
     sandwich_pieces = []
@@ -632,7 +642,7 @@ def simulate_nesting(
             "effective_width_inches": eff_sw_in,
             "consumption_per_pair": total_sw_cons,
             "consumption_unit": sandwich_res["consumption_unit"],
-            "yield_per_unit": round(1.0 / total_sw_cons, 2) if total_sw_cons > 0 else sandwich_res["yield_per_unit"],
+            "yield_per_unit": _floor_yield(1.0 / total_sw_cons) if total_sw_cons > 0 else sandwich_res["yield_per_unit"],
             "yield_unit_label": sandwich_res["yield_unit_label"],
             "utilization_pct": sandwich_res["utilization_pct"],
             "pieces_count": len(sandwich_pieces),
@@ -2330,7 +2340,7 @@ def _simulate_roll_nesting(
     # Apply waste allowance buffer
     waste_multiplier = 1.0 + (waste_pct / 100.0)
     final_consumption_per_pair = round(total_consumption_meters * waste_multiplier, 4)
-    final_yield_per_meter = round(1.0 / final_consumption_per_pair, 2) if final_consumption_per_pair > 0 else 0.0
+    final_yield_per_meter = _floor_yield(1.0 / final_consumption_per_pair) if final_consumption_per_pair > 0 else 0.0
 
     gross_area_sqcm_per_pair = round((actual_roll_width_mm / 10.0) * (final_consumption_per_pair * 100.0), 2)
 
@@ -2475,7 +2485,7 @@ def _simulate_sheet_nesting(
 
     waste_multiplier = 1.0 + (waste_pct / 100.0)
     final_consumption_per_pair = round(total_sheets_per_pair * waste_multiplier, 4)
-    final_yield_per_sheet = round(1.0 / final_consumption_per_pair, 2) if final_consumption_per_pair > 0 else 0.0
+    final_yield_per_sheet = _floor_yield(1.0 / final_consumption_per_pair) if final_consumption_per_pair > 0 else 0.0
     gross_area_sqcm_per_pair = round(sheet_area_sqcm * final_consumption_per_pair, 2)
 
     if gross_area_sqcm_per_pair > 0:

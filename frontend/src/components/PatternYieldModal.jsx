@@ -577,7 +577,10 @@ export default function PatternYieldModal({
   const liningName = upperSpec.lining_material_name || upperSpec.lining || "";
   const hasLining = Boolean(liningName && !["none", "null", "no", ""].includes(liningName.trim().toLowerCase()));
   const canvasName = upperSpec.canvas_backing || upperSpec.canvas || "";
-  const hasCanvas = Boolean(canvasName && !["none", "null", "no", ""].includes(canvasName.trim().toLowerCase()));
+  const is2LayerSandwich =
+    (sample?.upper_spec?.upper_assembly_method || "sandwich_cut") === "sandwich_cut" &&
+    sample?.upper_spec?.sandwich_layers === "2_layer";
+  const hasCanvas = !is2LayerSandwich && Boolean(canvasName && !["none", "null", "no", ""].includes(canvasName.trim().toLowerCase()));
 
   // Active scan category for Stage 1: "upper" | "lining" | "canvas"
   const [activeScanCategory, setActiveScanCategory] = useState("upper");

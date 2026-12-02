@@ -10,6 +10,7 @@ Footwear Product Development (PD) pipeline:
 
 import os
 import re
+import math
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
@@ -963,12 +964,14 @@ async def transfer_sample_to_style(
                 unit_str = matched_mb.get("consumption_unit") or calc_unit if matched_mb else "meter"
                 waste_val = 0.0
             elif matched_mb and float(matched_mb.get("consumption_per_pair") or 0) > 0:
-                ypu = float(matched_mb.get("yield_per_unit") or round(1.0 / float(matched_mb["consumption_per_pair"]), 2))
+                raw_y = float(matched_mb.get("yield_per_unit") or (1.0 / float(matched_mb["consumption_per_pair"])))
+                ypu = float(math.floor(raw_y)) if raw_y >= 1.0 else round(raw_y, 2)
                 qty = 1.0
                 unit_str = matched_mb.get("consumption_unit") or calc_unit
                 waste_val = 0.0
             elif idx == 0 and calc_consumption and float(calc_consumption) > 0:
-                ypu = float(calc_yield_per_unit) if calc_yield_per_unit else round(1.0 / float(calc_consumption), 2)
+                raw_y = float(calc_yield_per_unit) if calc_yield_per_unit else (1.0 / float(calc_consumption))
+                ypu = float(math.floor(raw_y)) if raw_y >= 1.0 else round(raw_y, 2)
                 qty = 1.0
                 unit_str = calc_unit
                 waste_val = 0.0
@@ -1063,12 +1066,17 @@ async def transfer_sample_to_style(
             "notes": " · ".join(notes_parts),
         })
 
-    # 1B. Canvas Backing / Interlining
+    # 1B. Canvas Backing / Interlining (skip if 2-Layer Sandwich Cut)
+    is_2_layer_sw = (
+        (upper_spec.get("upper_assembly_method") or "sandwich_cut") == "sandwich_cut"
+        and upper_spec.get("sandwich_layers") == "2_layer"
+    )
     canvas_name = upper_spec.get("canvas_material_name") or upper_spec.get("canvas_backing")
-    if canvas_name or upper_spec.get("canvas_material_id"):
+    if not is_2_layer_sw and (canvas_name or upper_spec.get("canvas_material_id")):
         c_bd = sample_yield.get("component_breakdown", {}).get("canvas_reinforcement", {})
         if c_bd.get("consumption_per_pair"):
-            canvas_yield = float(c_bd.get("yield_per_unit") or round(1.0 / float(c_bd["consumption_per_pair"]), 2))
+            raw_cy = float(c_bd.get("yield_per_unit") or (1.0 / float(c_bd["consumption_per_pair"])))
+            canvas_yield = float(math.floor(raw_cy)) if raw_cy >= 1.0 else round(raw_cy, 2)
         else:
             canvas_yield = float(yields.get("canvas", 16.0))
             if canvas_yield <= 0:
@@ -1093,7 +1101,8 @@ async def transfer_sample_to_style(
     if upper_spec.get("lining_material_name") or upper_spec.get("lining_material_id"):
         l_bd = sample_yield.get("component_breakdown", {}).get("lining", {})
         if l_bd.get("consumption_per_pair"):
-            lining_yield = float(l_bd.get("yield_per_unit") or round(1.0 / float(l_bd["consumption_per_pair"]), 2))
+            raw_ly = float(l_bd.get("yield_per_unit") or (1.0 / float(l_bd["consumption_per_pair"])))
+            lining_yield = float(math.floor(raw_ly)) if raw_ly >= 1.0 else round(raw_ly, 2)
         else:
             lining_yield = float(yields.get("lining", 17.0))
             if lining_yield <= 0:

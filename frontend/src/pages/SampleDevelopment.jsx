@@ -2884,49 +2884,58 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
     const evaP = presets.find((p) => (p.component_key || p.component || "").includes("eva"));
       const strips = ys?.standard_strips || smp?.standard_strips || [];
 
+    const floorYield = (v) => {
+      const n = Number(v || 0);
+      if (n <= 0) return 0;
+      return n >= 1 ? Math.floor(n) : Number(n.toFixed(2));
+    };
+
+    const isSandwich = (u.upper_assembly_method || "sandwich_cut") === "sandwich_cut";
     const resolveMatY = (um, idx) => {
-      const matchedMb = uTopMbs.find(
-        (mb) =>
-      (um.material_id && mb.material_id === um.material_id) ||
-      (um.material_name && mb.material_name === um.material_name) ||
-      (um.placement && mb.placement === um.placement)
-      ) || uTopMbs[idx];
+      const matchedMb =
+        mbs.find(
+          (mb) =>
+            (um.material_id && mb.material_id === um.material_id) ||
+            (um.material_name && mb.material_name === um.material_name)
+        ) ||
+        (idx === 0 && isSandwich ? uTopMbs.find((mb) => mb.is_sandwich_top) : null);
       const matchedStrip = strips.find(
         (st) =>
-      (um.material_id && st.material_id === um.material_id) ||
-      (um.material_name && st.material_name === um.material_name)
+          (um.material_id && st.material_id === um.material_id) ||
+          (um.material_name && st.material_name === um.material_name)
       );
       const val =
-      Number(matchedMb?.yield_per_unit || 0) ||
-      Number(matchedStrip?.yield_per_unit || matchedStrip?.pairs_per_meter || 0) ||
-      Number(ys?.component_breakdown?.upper?.yield_per_unit || 0) ||
-      Number(ys?.yield_per_unit || 0);
-      return val > 0 ? val : 15.0;
+        Number(matchedMb?.yield_per_unit || 0) ||
+        Number(matchedStrip?.yield_per_unit || matchedStrip?.pairs_per_meter || 0) ||
+        (idx === 0 ? Number(ys?.component_breakdown?.upper?.yield_per_unit || ys?.yield_per_unit || 0) : 0);
+      return val > 0 ? floorYield(val) : 15;
     };
 
     const canvasMb = mbs.find((mb) => mb.is_canvas || (mb.placement || "").toLowerCase().includes("canvas"));
     const liningMb = mbs.find((mb) => mb.is_lining || (mb.placement || "").toLowerCase().includes("lining"));
-      const canvasYield =
+    const rawCanvasYield =
       Number(canvasMb?.yield_per_unit || 0) ||
       Number(ys?.component_breakdown?.canvas_reinforcement?.yield_per_unit || 0) ||
-      (ys?.bom_summary?.canvas_consumption > 0 ? parseFloat((1 / ys.bom_summary.canvas_consumption).toFixed(2)) : 0) ||
-      16.0;
-      const liningYield =
+      (ys?.bom_summary?.canvas_consumption > 0 ? 1 / ys.bom_summary.canvas_consumption : 0) ||
+      16;
+    const rawLiningYield =
       Number(liningMb?.yield_per_unit || 0) ||
       Number(ys?.component_breakdown?.lining?.yield_per_unit || 0) ||
-      (ys?.bom_summary?.lining_consumption > 0 ? parseFloat((1 / ys.bom_summary.lining_consumption).toFixed(2)) : 0) ||
-      17.0;
+      (ys?.bom_summary?.lining_consumption > 0 ? 1 / ys.bom_summary.lining_consumption : 0) ||
+      17;
+    const canvasYield = floorYield(rawCanvasYield);
+    const liningYield = floorYield(rawLiningYield);
 
-      const base = {
-        upper_top: resolveMatY(uMats[0], 0),
+    const base = {
+      upper_top: resolveMatY(uMats[0], 0),
       canvas: canvasYield,
       lining: liningYield,
-      base_board: Number(insP?.standard_yield ?? insP?.yield_per_unit ?? 26.0),
-      cushioning: Number(evaP?.standard_yield ?? evaP?.yield_per_unit ?? 1.0),
-      socks_covering: Number(sckP?.standard_yield ?? sckP?.yield_per_unit ?? 8.0),
-      sole: 1.0,
-      heel: 1.0,
-      buckle: 1.0,
+      base_board: floorYield(insP?.standard_yield ?? insP?.yield_per_unit ?? 26),
+      cushioning: floorYield(evaP?.standard_yield ?? evaP?.yield_per_unit ?? 1),
+      socks_covering: floorYield(sckP?.standard_yield ?? sckP?.yield_per_unit ?? 8),
+      sole: 1,
+      heel: 1,
+      buckle: 1,
     };
     uMats.forEach((um, idx) => {
         base[`upper_mat_${idx}`] = resolveMatY(um, idx);
@@ -3094,12 +3103,15 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                 {/* Upper Materials (each Primary / Secondary material with its exact calibrated yield) */}
                 {upperMaterialsList.map((um, idx) => {
                   const key = `upper_mat_${idx}`;
-                  const matchedMb = upperTopBreakdowns.find(
-                    (mb) =>
-                      (um.material_id && mb.material_id === um.material_id) ||
-                      (um.material_name && mb.material_name === um.material_name) ||
-                      (um.placement && mb.placement === um.placement)
-                  ) || upperTopBreakdowns[idx];
+                  const matchedMb =
+                    matBreakdowns.find(
+                      (mb) =>
+                        (um.material_id && mb.material_id === um.material_id) ||
+                        (um.material_name && mb.material_name === um.material_name)
+                    ) ||
+                    (idx === 0 && (upper.upper_assembly_method || "sandwich_cut") === "sandwich_cut"
+                      ? upperTopBreakdowns.find((mb) => mb.is_sandwich_top)
+                      : null);
                   const unitLabel = (matchedMb?.consumption_unit === "sheet" || yieldSpec?.material_type === "sheet")
                     ? "pair / sheet"
                     : "pair / mtr";
@@ -3126,8 +3138,9 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                   );
                 })}
 
-                {/* Canvas */}
-                {(upper.canvas_material_name || upper.canvas_backing) && (
+                {/* Canvas (hidden when 2-Layer Sandwich Cut is selected) */}
+                {!((upper.upper_assembly_method || "sandwich_cut") === "sandwich_cut" && upper.sandwich_layers === "2_layer") &&
+                  (upper.canvas_material_name || upper.canvas_backing) && (
                   <div className="p-2.5 border-2 border-slate-200 bg-slate-50/60 space-y-1">
                     <span className="text-xs font-bold text-slate-900 truncate block" title={`Canvas: ${upper.canvas_material_name || upper.canvas_backing}`}>
                       Canvas: {upper.canvas_material_name || upper.canvas_backing}{upper.canvas_material_code ? ` [${upper.canvas_material_code}]` : ""}
