@@ -3389,6 +3389,18 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
       const upper = sample.upper_spec || { };
       const insole = sample.insole_spec || { };
       const sole = sample.sole_spec || { };
+      const isSandwichCut = (upper.upper_assembly_method || "sandwich_cut") === "sandwich_cut";
+      const is3LayerSandwich = (upper.sandwich_layers || (upper.canvas_backing ? "3_layer" : "2_layer")) === "3_layer";
+      const is2LayerSandwich = isSandwichCut && !is3LayerSandwich;
+      const manufacturingProcessText = isSandwichCut
+        ? `Sandwich Cut (${is3LayerSandwich ? "3-Layer: Top + Reinforcement + Lining" : "2-Layer: Top + Lining"})`
+        : "Individual Cut & Fold Assembly";
+      const cuttingMethodText = upper.cutting_method === "hand_scissors" ? "Hand Cut (Scissors)" : "Die Cut (Press)";
+      const operationsText = [
+        cuttingMethodText,
+        upper.stitching_operation?.replace("_", " "),
+        upper.edge_treatment?.replace("_", " "),
+      ].filter(Boolean).join(", ");
       const photos = sample.inspiration_photos || [];
       const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
 
@@ -3568,9 +3580,12 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                   </>
                 )}
 
-                <p><span className="text-[10px] uppercase font-bold text-slate-500">Canvas:</span> <span className="font-mono text-slate-900">{upper.canvas_backing || "None"}</span></p>
-                <p><span className="text-[10px] uppercase font-bold text-slate-500">Lining:</span> <span className="font-mono text-slate-900">{upper.lining_material_name || "Standard"}</span></p>
-                <p><span className="text-[10px] uppercase font-bold text-slate-500">Operations:</span> <span className="font-mono text-slate-900">{upper.cutting_operation}, {upper.stitching_operation}, {upper.edge_treatment}</span></p>
+                <p><span className="text-[10px] uppercase font-bold text-slate-500">Process:</span> <span className="font-mono font-bold text-emerald-900">{manufacturingProcessText}</span></p>
+                {!is2LayerSandwich && (
+                  <p><span className="text-[10px] uppercase font-bold text-slate-500">Canvas:</span> <span className="font-mono text-slate-900">{upper.canvas_material_name || upper.canvas_backing || "None"}{upper.canvas_color ? ` (${upper.canvas_color})` : ""}</span></p>
+                )}
+                <p><span className="text-[10px] uppercase font-bold text-slate-500">Lining:</span> <span className="font-mono text-slate-900">{upper.lining_material_name || "Standard"}{upper.lining_color ? ` (${upper.lining_color})` : ""}</span></p>
+                <p><span className="text-[10px] uppercase font-bold text-slate-500">Operations:</span> <span className="font-mono text-slate-900 capitalize">{operationsText}</span></p>
                 {upper.has_buckle && (
                   <div className="pt-1 border-t border-slate-200">
                     <p><span className="text-[10px] uppercase font-bold text-slate-500">Buckle:</span> <span className="font-mono text-slate-900">{upper.buckle_spec}</span></p>
@@ -3820,13 +3835,20 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                       )}
 
                       <div className="text-[9px] leading-tight">
-                        <span className="font-semibold text-slate-500">Canvas / Lining: </span>
-                        <span className="font-mono text-slate-800">{upper.canvas_backing || "None"} &bull; {upper.lining_material_name || "Std"}</span>
+                        <span className="font-semibold text-slate-500">Mfg. Process: </span>
+                        <span className="font-mono font-bold text-emerald-900">{manufacturingProcessText}</span>
+                      </div>
+                      <div className="text-[9px] leading-tight">
+                        <span className="font-semibold text-slate-500">{is2LayerSandwich ? "Lining: " : "Canvas / Lining: "}</span>
+                        <span className="font-mono text-slate-800">
+                          {!is2LayerSandwich ? `${upper.canvas_material_name || upper.canvas_backing || "None"}${upper.canvas_color ? ` (${upper.canvas_color})` : ""} • ` : ""}
+                          {upper.lining_material_name || "Std"}{upper.lining_color ? ` (${upper.lining_color})` : ""}
+                        </span>
                       </div>
                       <div className="text-[9px] leading-tight">
                         <span className="font-semibold text-slate-500">Operations: </span>
                         <span className="font-mono text-slate-800 capitalize">
-                          {[upper.cutting_operation?.replace("_", " "), upper.stitching_operation?.replace("_", " "), upper.edge_treatment?.replace("_", " ")].filter(Boolean).join(", ")}
+                          {operationsText}
                         </span>
                       </div>
                       {upper.has_buckle && (
@@ -4032,17 +4054,23 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
                     )}
 
                     <div className="text-[10px] leading-tight">
-                      <span className="font-semibold text-slate-500 block text-[8px] uppercase">Canvas Backing</span>
-                      <span className="font-mono text-slate-800">{upper.canvas_backing || "None"}</span>
+                      <span className="font-semibold text-slate-500 block text-[8px] uppercase">Manufacturing Process</span>
+                      <span className="font-mono font-bold text-emerald-900">{manufacturingProcessText}</span>
                     </div>
+                    {!is2LayerSandwich && (
+                      <div className="text-[10px] leading-tight">
+                        <span className="font-semibold text-slate-500 block text-[8px] uppercase">Canvas Backing</span>
+                        <span className="font-mono text-slate-800">{upper.canvas_material_name || upper.canvas_backing || "None"}{upper.canvas_color ? ` (${upper.canvas_color})` : ""}</span>
+                      </div>
+                    )}
                     <div className="text-[10px] leading-tight">
                       <span className="font-semibold text-slate-500 block text-[8px] uppercase">Lining Material</span>
-                      <span className="font-mono text-slate-800">{upper.lining_material_name || "Standard"}</span>
+                      <span className="font-mono text-slate-800">{upper.lining_material_name || "Standard"}{upper.lining_color ? ` (${upper.lining_color})` : ""}</span>
                     </div>
                     <div className="text-[10px] leading-tight">
                       <span className="font-semibold text-slate-500 block text-[8px] uppercase">Operations</span>
                       <span className="font-mono text-slate-800 capitalize">
-                        {[upper.cutting_operation?.replace("_", " "), upper.stitching_operation?.replace("_", " "), upper.edge_treatment?.replace("_", " ")].filter(Boolean).join(", ") || "Standard"}
+                        {operationsText || "Standard"}
                       </span>
                     </div>
                     {upper.has_buckle && (
