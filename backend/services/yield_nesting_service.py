@@ -512,16 +512,28 @@ def simulate_nesting(
         default_top_name = upper_spec_dict.get("upper_top_material_name") or u_first.get("material_name") or "Primary Upper Material"
         default_top_code = upper_spec_dict.get("upper_top_material_code") or u_first.get("material_code") or ""
 
-        # Group sandwich pieces by their top material so multi-material uppers keep each top material in BOM
+        # Group sandwich pieces: all sandwich_cut pieces share ONE combined Sandwich Stack;
+        # only split if legacy pieces (cut_role is None) explicitly carry distinct non-sandwich material_ids.
         sw_by_mat: Dict[str, Dict[str, Any]] = {}
         for sp in sandwich_pieces:
-            smid = sp.get("material_id") or sp.get("material_name") or default_top_id or "primary_upper"
+            is_explicit_sw = (
+                (sp.get("cut_role") == "sandwich_cut")
+                or (sp.get("placement") == "Sandwich Stack")
+                or ("+" in (sp.get("material_name") or ""))
+                or (not sp.get("material_id"))
+            )
+            if is_explicit_sw:
+                smid = "__sandwich_stack__"
+            else:
+                smid = sp.get("material_id") or sp.get("material_name") or default_top_id or "__sandwich_stack__"
+                if default_top_id and smid == default_top_id:
+                    smid = "__sandwich_stack__"
             if smid not in sw_by_mat:
                 sw_by_mat[smid] = {
-                    "material_id": sp.get("material_id") or default_top_id,
-                    "material_name": sp.get("material_name") or default_top_name,
-                    "material_code": sp.get("material_code") or default_top_code,
-                    "placement": sp.get("placement") or "Primary",
+                    "material_id": default_top_id if smid == "__sandwich_stack__" else (sp.get("material_id") or default_top_id),
+                    "material_name": default_top_name if smid == "__sandwich_stack__" else (sp.get("material_name") or default_top_name),
+                    "material_code": default_top_code if smid == "__sandwich_stack__" else (sp.get("material_code") or default_top_code),
+                    "placement": "Sandwich Stack" if smid == "__sandwich_stack__" else (sp.get("placement") or "Primary"),
                     "pieces": [],
                 }
             sw_by_mat[smid]["pieces"].append(sp)
@@ -1432,12 +1444,14 @@ def _vector_nfp_ga_nest(
             pref_o = orients[orient_genes[g_pos] % len(orients)]
             idx += 1
 
-            # Try preferred orientation first, then fallback orientations if blocked
-            try_orients = [pref_o] + [o for o in orients if o is not pref_o]
+            # Try preferred orientation and its 180-deg flip so interlocking pockets are always discovered
+            flip_angle = (pref_o["angle"] + 180.0) % 360.0
+            flip_o = next((o for o in orients if abs(o["angle"] - flip_angle) < 1e-3 and o is not pref_o), None)
+            try_orients = [pref_o] + ([flip_o] if flip_o else []) + [o for o in orients if o is not pref_o and o is not flip_o]
             best_place = None
             tree = STRtree(placed_kerf_polys) if placed_kerf_polys else None
 
-            for o in try_orients[:max_orients_try]:
+            for o_idx, o in enumerate(try_orients[:max_orients_try]):
                 max_x = usable_width_mm - o["ow"]
                 max_y = usable_length_mm - o["oh"]
                 if max_x < 0 or max_y < 0:
@@ -1473,12 +1487,12 @@ def _vector_nfp_ga_nest(
                                 collision = True
                                 break
                     if not collision:
-                        score = (cy, cy + o["oh"], cx)
+                        score = (round(cy, 1), round(cx, 1), round(cy + o["oh"], 1))
                         if best_place is None or score < best_place[0]:
                             best_place = (score, o, cx, cy, shifted_poly)
                         break  # First valid in sorted Bottom-Left order is optimal for this orient
 
-                if best_place is not None:
+                if o_idx >= 1 and best_place is not None:
                     break
 
             if best_place is None:
@@ -1668,223 +1682,222 @@ def _tiled_single_piece_nest(
         ] + ["Z"]
         return {"angle": angle_deg, "ow": ow, "oh": oh, "mask": mask, "mask_k": mask_k, "svg": " ".join(svg_parts)}
 
-    base_angle = 90.0 if cdir == "width_up" else 0.0
-    oA = _orient_poly(base_angle)
-    oB = _orient_poly((base_angle + 180.0) % 360.0)
+    def _solve_for_base_angle(base_angle: float):
+        oA = _orient_poly(base_angle)
+        oB = _orient_poly((base_angle + 180.0) % 360.0)
 
-    pw = max(oA["mask"].shape[1], oB["mask"].shape[1])
-    ph = max(oA["mask"].shape[0], oB["mask"].shape[0])
-    if pw > usable_width_mm or ph > usable_length_mm:
-        return None
+        pw = max(oA["mask"].shape[1], oB["mask"].shape[1])
+        ph = max(oA["mask"].shape[0], oB["mask"].shape[0])
+        if pw > usable_width_mm or ph > usable_length_mm:
+            return -1.0, None
 
-    def _min_dx(left_o, right_o) -> float:
-        mL = left_o["mask_k"]
-        mR = right_o["mask"]
-        h = max(mL.shape[0], mR.shape[0])
-        max_dx = mL.shape[1] + int(math.ceil(kerf_mm)) + 2
-        # Coarse-to-fine search (4px step then 1px refine)
-        for dx_c in range(1, max_dx, 4):
-            ov = min(mL.shape[1] - dx_c, mR.shape[1])
-            if ov <= 0 or not np.any(mL[: min(h, mL.shape[0]), dx_c : dx_c + ov] & mR[: min(h, mR.shape[0]), :ov]):
-                for dx in range(max(1, dx_c - 3), dx_c + 1):
-                    ov2 = min(mL.shape[1] - dx, mR.shape[1])
-                    if ov2 <= 0 or not np.any(mL[: min(h, mL.shape[0]), dx : dx + ov2] & mR[: min(h, mR.shape[0]), :ov2]):
-                        return float(dx)
-                return float(dx_c)
-        return float(left_o["ow"] + kerf_mm)
+        def _min_dx(left_o, right_o) -> float:
+            mL = left_o["mask_k"]
+            mR = right_o["mask"]
+            h = max(mL.shape[0], mR.shape[0])
+            max_dx = mL.shape[1] + int(math.ceil(kerf_mm)) + 2
+            for dx_c in range(1, max_dx, 4):
+                ov = min(mL.shape[1] - dx_c, mR.shape[1])
+                if ov <= 0 or not np.any(mL[: min(h, mL.shape[0]), dx_c : dx_c + ov] & mR[: min(h, mR.shape[0]), :ov]):
+                    for dx in range(max(1, dx_c - 3), dx_c + 1):
+                        ov2 = min(mL.shape[1] - dx, mR.shape[1])
+                        if ov2 <= 0 or not np.any(mL[: min(h, mL.shape[0]), dx : dx + ov2] & mR[: min(h, mR.shape[0]), :ov2]):
+                            return float(dx)
+                    return float(dx_c)
+            return float(left_o["ow"] + kerf_mm)
 
-    dx_AA = _min_dx(oA, oA)
-    dx_AB = _min_dx(oA, oB)
-    dx_BA = _min_dx(oB, oA)
+        dx_AA = _min_dx(oA, oA)
+        dx_AB = _min_dx(oA, oB)
+        dx_BA = _min_dx(oB, oA)
 
-    # Build candidate Row A / Row B pairs across 4 industrial tiling strategies:
-    # 1. Alternating (0/180) Row A + Inverted Alternating (180/0) Row B
-    # 2. Uniform (0/0) Row A + Inverted Uniform (180/180) Row B (0 & half-shift)
-    # 3. Uniform (0/0) Row A + Uniform (0/0) Row B (half-shift)
-    # 4. 2-Piece Interlocking Super-Cell (0 & 180 nested diagonally)
-    def _build_row_uniform(orient, x_offset: float = 0.0):
-        xs, ors = [], []
-        cx = x_offset
-        while cx + orient["ow"] <= usable_width_mm:
-            xs.append(cx)
-            ors.append(orient)
-            cx += dx_AA
-        return xs, ors
+        def _build_row_uniform(orient, x_offset: float = 0.0):
+            xs, ors = [], []
+            cx = x_offset
+            while cx + orient["ow"] <= usable_width_mm:
+                xs.append(cx)
+                ors.append(orient)
+                cx += dx_AA
+            return xs, ors
 
-    def _build_row_alt(start_with_A: bool, x_offset: float = 0.0):
-        xs, ors = [], []
-        cx = x_offset
-        idx = 0
-        while True:
-            cur_o = (oA if idx % 2 == 0 else oB) if start_with_A else (oB if idx % 2 == 0 else oA)
-            if idx > 0:
-                prev_o = ors[-1]
-                step = dx_AB if (prev_o is oA and cur_o is oB) else dx_BA
-                cx = xs[-1] + step
-            if cx + cur_o["ow"] > usable_width_mm:
-                break
-            xs.append(cx)
-            ors.append(cur_o)
-            idx += 1
-        return xs, ors
+        def _build_row_alt(start_with_A: bool, x_offset: float = 0.0):
+            xs, ors = [], []
+            cx = x_offset
+            idx = 0
+            while True:
+                cur_o = (oA if idx % 2 == 0 else oB) if start_with_A else (oB if idx % 2 == 0 else oA)
+                if idx > 0:
+                    prev_o = ors[-1]
+                    step = dx_AB if (prev_o is oA and cur_o is oB) else dx_BA
+                    cx = xs[-1] + step
+                if cx + cur_o["ow"] > usable_width_mm:
+                    break
+                xs.append(cx)
+                ors.append(cur_o)
+                idx += 1
+            return xs, ors
 
-    W_int = int(math.ceil(usable_width_mm)) + 2
-    row_h = int(math.ceil(max(oA["oh"], oB["oh"]))) + int(math.ceil(kerf_mm)) + 4
+        W_int = int(math.ceil(usable_width_mm)) + 2
+        row_h = int(math.ceil(max(oA["oh"], oB["oh"]))) + int(math.ceil(kerf_mm)) + 4
 
-    def _rasterize_row(xs_list, or_list, use_kerf: bool):
-        bmp = np.zeros((row_h, W_int), dtype=np.uint8)
-        for cx, co in zip(xs_list, or_list):
-            ix = int(round(cx))
-            mk = co["mask_k"] if use_kerf else co["mask"]
-            mh, mw = mk.shape
-            w_fit = min(mw, W_int - ix)
-            if w_fit > 0:
-                bmp[:mh, ix : ix + w_fit] |= mk[:, :w_fit]
-        return bmp
+        def _rasterize_row(xs_list, or_list, use_kerf: bool):
+            bmp = np.zeros((row_h, W_int), dtype=np.uint8)
+            for cx, co in zip(xs_list, or_list):
+                ix = int(round(cx))
+                mk = co["mask_k"] if use_kerf else co["mask"]
+                mh, mw = mk.shape
+                w_fit = min(mw, W_int - ix)
+                if w_fit > 0:
+                    bmp[:mh, ix : ix + w_fit] |= mk[:, :w_fit]
+            return bmp
 
-    def _min_dy_between(bmpA, bmpB) -> int:
-        for dy_c in range(1, row_h + 1, 4):
-            ov_h = row_h - dy_c
-            if ov_h <= 0 or not np.any(bmpA[dy_c : dy_c + ov_h] & bmpB[:ov_h]):
-                for dy in range(max(1, dy_c - 3), dy_c + 1):
-                    ov2 = row_h - dy
-                    if ov2 <= 0 or not np.any(bmpA[dy : dy + ov2] & bmpB[:ov2]):
-                        return dy
-                return dy_c
-        return row_h
+        def _min_dy_between(bmpA, bmpB) -> int:
+            for dy_c in range(1, row_h + 1, 4):
+                ov_h = row_h - dy_c
+                if ov_h <= 0 or not np.any(bmpA[dy_c : dy_c + ov_h] & bmpB[:ov_h]):
+                    for dy in range(max(1, dy_c - 3), dy_c + 1):
+                        ov2 = row_h - dy
+                        if ov2 <= 0 or not np.any(bmpA[dy : dy + ov2] & bmpB[:ov2]):
+                            return dy
+                    return dy_c
+            return row_h
 
-    uni_A_xs, uni_A_or = _build_row_uniform(oA, 0.0)
-    alt_A_xs, alt_A_or = _build_row_alt(True, 0.0)
+        uni_A_xs, uni_A_or = _build_row_uniform(oA, 0.0)
+        alt_A_xs, alt_A_or = _build_row_alt(True, 0.0)
 
-    strategy_pairs = []
-    if uni_A_xs:
-        for b_orient in (oB, oA):
-            for x_off in (0.0, dx_AA * 0.5, dx_AA * 0.25):
-                b_xs, b_or = _build_row_uniform(b_orient, x_off)
-                if b_xs:
-                    strategy_pairs.append((uni_A_xs, uni_A_or, b_xs, b_or))
-    if alt_A_xs:
-        for start_a in (False, True):
-            for x_off in (0.0, dx_AB * 0.5):
-                b_xs, b_or = _build_row_alt(start_a, x_off)
-                if b_xs:
-                    strategy_pairs.append((alt_A_xs, alt_A_or, b_xs, b_or))
+        strategy_pairs = []
+        if uni_A_xs:
+            for b_orient in (oB, oA):
+                for k_step in range(8):
+                    x_off = dx_AA * (k_step / 8.0)
+                    b_xs, b_or = _build_row_uniform(b_orient, x_off)
+                    if b_xs:
+                        strategy_pairs.append((uni_A_xs, uni_A_or, b_xs, b_or))
+        if alt_A_xs:
+            alt_step = max(dx_AB, dx_BA)
+            for start_a in (False, True):
+                for k_step in range(8):
+                    x_off = alt_step * (k_step / 8.0)
+                    b_xs, b_or = _build_row_alt(start_a, x_off)
+                    if b_xs:
+                        strategy_pairs.append((alt_A_xs, alt_A_or, b_xs, b_or))
 
-    if not strategy_pairs:
-        return None
+        best_local_layout = None
+        best_local_ppm = -1.0
 
-    best_layout = None
+        for rA_xs, rA_or, rB_xs, rB_or in strategy_pairs:
+            bmpA_k = _rasterize_row(rA_xs, rA_or, True)
+            bmpB_k = _rasterize_row(rB_xs, rB_or, True)
+            bmpA_n = _rasterize_row(rA_xs, rA_or, False)
+            bmpB_n = _rasterize_row(rB_xs, rB_or, False)
+
+            dy_AB = _min_dy_between(bmpA_k, bmpB_n)
+            dy_BA = _min_dy_between(bmpB_k, bmpA_n)
+
+            cur_y = 0.0
+            r_idx = 0
+            cand_items = []
+            while True:
+                use_b = (r_idx % 2 == 1)
+                r_xs = rB_xs if use_b else rA_xs
+                r_or = rB_or if use_b else rA_or
+                max_h_row = max(o["oh"] for o in r_or)
+                if cur_y + max_h_row > usable_length_mm:
+                    break
+                for cx, co in zip(r_xs, r_or):
+                    cand_items.append((cx, cur_y, co))
+                cur_y += dy_BA if use_b else dy_AB
+                r_idx += 1
+
+            if not cand_items:
+                continue
+            max_y_used = max(y + co["oh"] for _, y, co in cand_items)
+            ppm = (len(cand_items) / max(1.0, max_y_used)) * 1000.0
+            if ppm > best_local_ppm or (abs(ppm - best_local_ppm) < 0.01 and len(cand_items) > len((best_local_layout or ([],))[0])):
+                best_local_ppm = ppm
+                best_local_layout = (cand_items, max_y_used)
+
+        # Strategy 5: 2D Oblique / Diagonal Staggered Lattice (nests wings into side-waist pockets)
+        try:
+            sc_lat = 0.5
+            k_lat = max(1, int(math.ceil(kerf_mm * sc_lat)))
+            pA_s = cv2.resize(oA["mask"], (max(2, int(round(oA["ow"] * sc_lat))), max(2, int(round(oA["oh"] * sc_lat)))), interpolation=cv2.INTER_NEAREST)
+            pB_s = cv2.resize(oB["mask"], (max(2, int(round(oB["ow"] * sc_lat))), max(2, int(round(oB["oh"] * sc_lat)))), interpolation=cv2.INTER_NEAREST)
+            ker_l = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k_lat + 1, 2 * k_lat + 1))
+            pA_k = cv2.dilate(pA_s, ker_l, iterations=1)
+
+            pad_w = pA_k.shape[1] + pB_s.shape[1] + 20
+            pad_h = pA_k.shape[0] + pB_s.shape[0] + 20
+            x0_l, y0_l = pB_s.shape[1] + 4, pB_s.shape[0] + 4
+            canvas_l = np.zeros((pad_h + y0_l, pad_w + x0_l), dtype=np.float32)
+            canvas_l[y0_l : y0_l + pA_k.shape[0], x0_l : x0_l + pA_k.shape[1]] = pA_k.astype(np.float32)
+            corr_l = cv2.matchTemplate(canvas_l, pB_s.astype(np.float32), cv2.TM_CCORR)
+            vy, vx = np.where(corr_l < 0.5)
+            if len(vy) > 0:
+                dxs = (vx - x0_l) / sc_lat
+                dys = (vy - y0_l) / sc_lat
+                mask_pos = (dxs >= 0) & (dys >= 0) & (dxs <= oA["ow"] * 1.1) & (dys <= oA["oh"] * 1.1)
+                if np.any(mask_pos):
+                    dxs_p = dxs[mask_pos]
+                    dys_p = dys[mask_pos]
+                    areas = (np.maximum(oA["ow"], dxs_p + oB["ow"])) * (np.maximum(oA["oh"], dys_p + oB["oh"]))
+                    best_i = int(np.argmin(areas))
+                    dx_lat = float(dxs_p[best_i])
+                    dy_lat = float(dys_p[best_i])
+
+                    cell_w = max(oA["ow"], dx_lat + oB["ow"])
+                    cell_h = max(oA["oh"], dy_lat + oB["oh"])
+                    cw_px = int(math.ceil(cell_w * sc_lat)) + 2 * k_lat + 4
+                    ch_px = int(math.ceil(cell_h * sc_lat)) + 2 * k_lat + 4
+                    cell_bmp = np.zeros((ch_px, cw_px), dtype=np.uint8)
+                    cell_bmp[: pA_s.shape[0], : pA_s.shape[1]] |= pA_s
+                    bx_p, by_p = int(round(dx_lat * sc_lat)), int(round(dy_lat * sc_lat))
+                    cell_bmp[by_p : by_p + pB_s.shape[0], bx_p : bx_p + pB_s.shape[1]] |= pB_s
+                    cell_k = cv2.dilate(cell_bmp, ker_l, iterations=1)
+
+                    step_x = cell_w + kerf_mm
+                    for sx in range(max(1, int(dx_AA * sc_lat)), cw_px):
+                        ov = min(cw_px - sx, cw_px)
+                        if ov <= 0 or not np.any(cell_k[:, sx : sx + ov] & cell_bmp[:, :ov]):
+                            step_x = sx / sc_lat
+                            break
+
+                    step_y = cell_h + kerf_mm
+                    for sy in range(max(1, int(min(oA["oh"], oB["oh"]) * 0.4 * sc_lat)), ch_px):
+                        ov = min(ch_px - sy, ch_px)
+                        if ov <= 0 or not np.any(cell_k[sy : sy + ov, :] & cell_bmp[:ov, :]):
+                            step_y = sy / sc_lat
+                            break
+
+                    lat_items = []
+                    cy_l = 0.0
+                    while cy_l + oA["oh"] <= usable_length_mm:
+                        cx_l = 0.0
+                        while cx_l + oA["ow"] <= usable_width_mm:
+                            lat_items.append((cx_l, cy_l, oA))
+                            if cx_l + dx_lat + oB["ow"] <= usable_width_mm and cy_l + dy_lat + oB["oh"] <= usable_length_mm:
+                                lat_items.append((cx_l + dx_lat, cy_l + dy_lat, oB))
+                            cx_l += step_x
+                        cy_l += step_y
+
+                    if lat_items:
+                        max_y_l = max(y + co["oh"] for _, y, co in lat_items)
+                        ppm_l = (len(lat_items) / max(1.0, max_y_l)) * 1000.0
+                        if ppm_l > best_local_ppm:
+                            best_local_ppm = ppm_l
+                            best_local_layout = (lat_items, max_y_l)
+        except Exception:
+            pass
+
+        return best_local_ppm, best_local_layout
+
+    base_angles = [0.0, 90.0] if cdir == "both" else ([90.0] if cdir == "width_up" else [0.0])
     best_ppm = -1.0
-
-    for rA_xs, rA_or, rB_xs, rB_or in strategy_pairs:
-        bmpA_k = _rasterize_row(rA_xs, rA_or, True)
-        bmpB_k = _rasterize_row(rB_xs, rB_or, True)
-        bmpA_n = _rasterize_row(rA_xs, rA_or, False)
-        bmpB_n = _rasterize_row(rB_xs, rB_or, False)
-
-        dy_AB = _min_dy_between(bmpA_k, bmpB_n)
-        dy_BA = _min_dy_between(bmpB_k, bmpA_n)
-
-        # Simulate packing down usable_length_mm
-        cur_y = 0.0
-        r_idx = 0
-        cand_items = []
-        while True:
-            use_b = (r_idx % 2 == 1)
-            r_xs = rB_xs if use_b else rA_xs
-            r_or = rB_or if use_b else rA_or
-            max_h_row = max(o["oh"] for o in r_or)
-            if cur_y + max_h_row > usable_length_mm:
-                break
-            for cx, co in zip(r_xs, r_or):
-                cand_items.append((cx, cur_y, co))
-            cur_y += dy_BA if use_b else dy_AB
-            r_idx += 1
-
-        if not cand_items:
-            continue
-        max_y_used = max(y + co["oh"] for _, y, co in cand_items)
-        ppm = (len(cand_items) / max(1.0, max_y_used)) * 1000.0
-        if ppm > best_ppm or (abs(ppm - best_ppm) < 0.01 and len(cand_items) > len(best_layout or [])):
-            best_ppm = ppm
-            best_layout = (cand_items, max_y_used)
-
-    # Strategy 5: 2D Oblique / Diagonal Staggered Lattice (nests wings into side-waist pockets)
-    try:
-        sc_lat = 0.5
-        k_lat = max(1, int(math.ceil(kerf_mm * sc_lat)))
-        pA_s = cv2.resize(oA["mask"], (max(2, int(round(oA["ow"] * sc_lat))), max(2, int(round(oA["oh"] * sc_lat)))), interpolation=cv2.INTER_NEAREST)
-        pB_s = cv2.resize(oB["mask"], (max(2, int(round(oB["ow"] * sc_lat))), max(2, int(round(oB["oh"] * sc_lat)))), interpolation=cv2.INTER_NEAREST)
-        ker_l = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k_lat + 1, 2 * k_lat + 1))
-        pA_k = cv2.dilate(pA_s, ker_l, iterations=1)
-
-        pad_w = pA_k.shape[1] + pB_s.shape[1] + 20
-        pad_h = pA_k.shape[0] + pB_s.shape[0] + 20
-        # Place oA at (pad_x0, pad_y0) and find closest valid (dx, dy) for oB
-        x0_l, y0_l = pB_s.shape[1] + 4, pB_s.shape[0] + 4
-        canvas_l = np.zeros((pad_h + y0_l, pad_w + x0_l), dtype=np.float32)
-        canvas_l[y0_l : y0_l + pA_k.shape[0], x0_l : x0_l + pA_k.shape[1]] = pA_k.astype(np.float32)
-        corr_l = cv2.matchTemplate(canvas_l, pB_s.astype(np.float32), cv2.TM_CCORR)
-        vy, vx = np.where(corr_l < 0.5)
-        if len(vy) > 0:
-            # Restrict to dx >= 0, dy >= 0 and pick smallest area (dx + w) * (dy + h)
-            dxs = (vx - x0_l) / sc_lat
-            dys = (vy - y0_l) / sc_lat
-            mask_pos = (dxs >= 0) & (dys >= 0) & (dxs <= oA["ow"] * 1.1) & (dys <= oA["oh"] * 1.1)
-            if np.any(mask_pos):
-                dxs_p = dxs[mask_pos]
-                dys_p = dys[mask_pos]
-                areas = (np.maximum(oA["ow"], dxs_p + oB["ow"])) * (np.maximum(oA["oh"], dys_p + oB["oh"]))
-                best_i = int(np.argmin(areas))
-                dx_lat = float(dxs_p[best_i])
-                dy_lat = float(dys_p[best_i])
-
-                # Find horizontal period for the 2-piece super-cell (oA at (0,0), oB at (dx_lat, dy_lat))
-                cell_w = max(oA["ow"], dx_lat + oB["ow"])
-                cell_h = max(oA["oh"], dy_lat + oB["oh"])
-                cw_px = int(math.ceil(cell_w * sc_lat)) + 2 * k_lat + 4
-                ch_px = int(math.ceil(cell_h * sc_lat)) + 2 * k_lat + 4
-                cell_bmp = np.zeros((ch_px, cw_px), dtype=np.uint8)
-                cell_bmp[: pA_s.shape[0], : pA_s.shape[1]] |= pA_s
-                bx_p, by_p = int(round(dx_lat * sc_lat)), int(round(dy_lat * sc_lat))
-                cell_bmp[by_p : by_p + pB_s.shape[0], bx_p : bx_p + pB_s.shape[1]] |= pB_s
-                cell_k = cv2.dilate(cell_bmp, ker_l, iterations=1)
-
-                # Min X step between adjacent super-cells
-                step_x = cell_w + kerf_mm
-                for sx in range(max(1, int(dx_AA * sc_lat)), cw_px):
-                    ov = min(cw_px - sx, cw_px)
-                    if ov <= 0 or not np.any(cell_k[:, sx : sx + ov] & cell_bmp[:, :ov]):
-                        step_x = sx / sc_lat
-                        break
-
-                # Min Y step between super-cell rows
-                step_y = cell_h + kerf_mm
-                for sy in range(max(1, int(min(oA["oh"], oB["oh"]) * 0.4 * sc_lat)), ch_px):
-                    ov = min(ch_px - sy, ch_px)
-                    if ov <= 0 or not np.any(cell_k[sy : sy + ov, :] & cell_bmp[:ov, :]):
-                        step_y = sy / sc_lat
-                        break
-
-                lat_items = []
-                cy_l = 0.0
-                while cy_l + oA["oh"] <= usable_length_mm:
-                    cx_l = 0.0
-                    while cx_l + oA["ow"] <= usable_width_mm:
-                        lat_items.append((cx_l, cy_l, oA))
-                        if cx_l + dx_lat + oB["ow"] <= usable_width_mm and cy_l + dy_lat + oB["oh"] <= usable_length_mm:
-                            lat_items.append((cx_l + dx_lat, cy_l + dy_lat, oB))
-                        cx_l += step_x
-                    cy_l += step_y
-
-                if lat_items:
-                    max_y_l = max(y + co["oh"] for _, y, co in lat_items)
-                    ppm_l = (len(lat_items) / max(1.0, max_y_l)) * 1000.0
-                    if ppm_l > best_ppm:
-                        best_ppm = ppm_l
-                        best_layout = (lat_items, max_y_l)
-    except Exception:
-        pass
+    best_layout = None
+    for ba in base_angles:
+        l_ppm, l_layout = _solve_for_base_angle(ba)
+        if l_layout and l_ppm > best_ppm:
+            best_ppm = l_ppm
+            best_layout = l_layout
 
     if not best_layout:
         return None

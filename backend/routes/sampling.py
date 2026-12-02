@@ -11,6 +11,7 @@ Footwear Product Development (PD) pipeline:
 import os
 import re
 import math
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
@@ -1822,22 +1823,12 @@ async def save_sample_pattern_pieces(
 
     pieces = payload.get("pieces") or []
     strips = payload.get("standard_strips") or sample.get("standard_strips") or []
-    u_spec = sample.get("upper_spec") or {}
-
-    updated_yield = simulate_nesting(
-        pieces=pieces,
-        material_type=sample.get("yield_spec", {}).get("material_type", "roll") if sample.get("yield_spec") else "roll",
-        roll_width_inches=sample.get("yield_spec", {}).get("roll_width_inches", 54.0) if sample.get("yield_spec") else 54.0,
-        standard_strips=strips,
-        upper_spec=u_spec,
-    )
 
     await db.samples.update_one(
         {"_id": oid(sid)},
         {"$set": {
             "pattern_pieces": pieces,
             "standard_strips": strips,
-            "yield_spec": updated_yield,
             "updated_at": now_iso(),
         }}
     )
@@ -1875,7 +1866,7 @@ async def save_sample_pattern_pieces(
         "status": "success",
         "message": "Pattern pieces and component mappings saved to digital folders",
         "pieces_count": len(pieces),
-        "yield_spec": updated_yield,
+        "yield_spec": sample.get("yield_spec"),
     }
 
 
@@ -1942,7 +1933,8 @@ async def calculate_sample_yield(
     ]
     materials_info = await _fetch_materials_info(db, mat_ids)
 
-    yield_res = simulate_nesting(
+    yield_res = await asyncio.to_thread(
+        simulate_nesting,
         pieces=pieces_data,
         material_type=payload.material_type,
         roll_width_inches=payload.roll_width_inches or 54.0,

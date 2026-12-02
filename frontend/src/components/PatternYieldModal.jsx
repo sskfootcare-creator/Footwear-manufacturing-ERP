@@ -479,7 +479,7 @@ export default function PatternYieldModal({
         if (topId) seen.add(topId);
         list.push({
           material_id: topId,
-          material_name: stackParts.join(" + "),
+          material_name: topName,
           material_code: topMat.material_code || sample?.upper_spec?.upper_top_material_code || "SANDWICH",
           placement: "Sandwich Stack",
           color: topMat.color_to_develop || sample?.upper_spec?.upper_color_to_develop || "",
@@ -1882,8 +1882,10 @@ export default function PatternYieldModal({
                                     return (
                                       <div className="space-y-1.5 pt-1 border-t border-slate-100 text-[10px] font-mono">
                                         {isSandwichSample && isUpperComp && (
-                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                            <div className="inline-flex border border-slate-300 bg-slate-100 p-0.5">
+                                          <div className="space-y-1.5">
+                                            {/* Quick-Map to Named Tech Pack Piece & Material */}
+                                            <div className="flex flex-wrap items-center gap-1">
+                                              <span className="text-[9px] font-bold uppercase text-slate-500 mr-1">Map Piece:</span>
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -1899,7 +1901,7 @@ export default function PatternYieldModal({
                                                                   material_id: sandwichStackMat.material_id,
                                                                   material_name: sandwichStackMat.material_name,
                                                                   material_code: sandwichStackMat.material_code,
-                                                                  placement: sandwichStackMat.placement,
+                                                                  placement: "Sandwich Stack",
                                                                 }
                                                               : {}),
                                                           }
@@ -1907,14 +1909,53 @@ export default function PatternYieldModal({
                                                     )
                                                   );
                                                 }}
-                                                className={`px-2 py-0.5 font-bold transition ${
+                                                className={`px-2 py-0.5 font-bold border transition ${
                                                   isSandwichPiece
-                                                    ? "bg-emerald-700 text-white"
-                                                    : "text-slate-600 hover:text-slate-900"
+                                                    ? "bg-emerald-700 text-white border-emerald-700"
+                                                    : "bg-white text-slate-700 border-slate-300 hover:border-emerald-600"
                                                 }`}
                                               >
-                                                Sandwich Die-Cut
+                                                Sandwich Stack{sandwichStackMat?.material_name ? ` (${sandwichStackMat.material_name})` : ""}
                                               </button>
+
+                                              {addOnList.map((addon, aIdx) => {
+                                                const isThisAddon =
+                                                  !isSandwichPiece &&
+                                                  ((addon.material_id && p.material_id === addon.material_id) ||
+                                                    (addon.placement && p.placement === addon.placement));
+                                                return (
+                                                  <button
+                                                    key={addon.material_id || aIdx}
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setPatternPieces((prev) =>
+                                                        prev.map((pc) =>
+                                                          pc.piece_id === p.piece_id
+                                                            ? {
+                                                                ...pc,
+                                                                cut_role: "standalone_addon",
+                                                                piece_name: addon.placement || pc.piece_name,
+                                                                material_id: addon.material_id,
+                                                                material_name: addon.material_name,
+                                                                material_code: addon.material_code,
+                                                                placement: addon.placement,
+                                                              }
+                                                            : pc
+                                                        )
+                                                      );
+                                                    }}
+                                                    className={`px-2 py-0.5 font-bold border transition ${
+                                                      isThisAddon
+                                                        ? "bg-amber-600 text-white border-amber-600"
+                                                        : "bg-white text-slate-700 border-slate-300 hover:border-amber-600"
+                                                    }`}
+                                                  >
+                                                    {addon.placement || `Add-On #${aIdx + 1}`}: {addon.material_name}
+                                                  </button>
+                                                );
+                                              })}
+
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -1936,6 +1977,7 @@ export default function PatternYieldModal({
                                                             cut_role: "standalone_addon",
                                                             ...(shouldSwap
                                                               ? {
+                                                                  piece_name: firstAddon.placement || pc.piece_name,
                                                                   material_id: firstAddon.material_id,
                                                                   material_name: firstAddon.material_name,
                                                                   material_code: firstAddon.material_code,
@@ -1947,13 +1989,13 @@ export default function PatternYieldModal({
                                                     )
                                                   );
                                                 }}
-                                                className={`px-2 py-0.5 font-bold transition ${
-                                                  !isSandwichPiece
-                                                    ? "bg-amber-600 text-white"
-                                                    : "text-slate-600 hover:text-slate-900"
+                                                className={`px-2 py-0.5 font-bold border transition ${
+                                                  !isSandwichPiece && addOnList.length === 0
+                                                    ? "bg-amber-600 text-white border-amber-600"
+                                                    : "bg-slate-100 text-slate-600 border-slate-300 hover:text-slate-900"
                                                 }`}
                                               >
-                                                Separate Add-On
+                                                Other / Custom
                                               </button>
                                             </div>
 
@@ -2908,32 +2950,27 @@ export default function PatternYieldModal({
 
                 {/* Sizing Controls Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-3 text-xs">
-                  {/* Raw Material Inventory Item */}
+                  {/* Raw Material Inventory Item (Read-Only from Mapped Piece / Tech Pack) */}
                   <div className="md:col-span-3">
                     <label className="font-bold uppercase tracking-wider text-[10px] text-slate-500 block mb-1">
                       Raw Material Item
                     </label>
-                    <SearchableSelect
-                      value={selectedMaterialId}
-                      onChange={(val) => applyMaterialDimensions(val)}
-                      options={[
-                        { id: "", label: "-- Custom Material Specification --" },
-                        ...materialsList.map((m) => ({
-                          id: m.id || m._id,
-                          label: `${m.code ? `[${m.code}] ` : ""}${m.name} (${m.category || "Material"})${
-                            m.material_form === "roll" && m.roll_width
-                              ? ` · ${m.roll_width}" Roll`
-                              : m.material_form === "sheet" && m.sheet_width
-                              ? ` · Sheet ${m.sheet_width}"×${m.sheet_height}"`
-                              : ""
-                          }`,
-                        })),
-                      ]}
-                      getKey={(o) => o.id}
-                      getLabel={(o) => o.label}
-                      placeholder="Type to search material..."
-                      inputClassName="!text-xs !py-1.5 !px-2 font-mono border-2"
-                    />
+                    {(() => {
+                      const activeMatLabel =
+                        activeComponent?.material_name ||
+                        selectedMaterialName ||
+                        sample?.upper_spec?.upper_top_material_name ||
+                        "Assigned from Tech Pack";
+                      const activeMatCode = activeComponent?.material_code || "";
+                      return (
+                        <div
+                          className="w-full px-2.5 py-1.5 border-2 border-slate-200 bg-slate-100 font-mono text-xs font-bold text-slate-800 truncate select-none"
+                          title={activeMatCode ? `[${activeMatCode}] ${activeMatLabel}` : activeMatLabel}
+                        >
+                          {activeMatCode ? `[${activeMatCode}] ` : ""}{activeMatLabel}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Roll Width Control (Presets + Custom) */}
@@ -3266,14 +3303,16 @@ export default function PatternYieldModal({
                             className="font-mono text-xs font-bold border-2 border-slate-900 bg-white px-3 py-1.5 focus:border-[#C27842] focus:outline-none cursor-pointer"
                           >
                             <option value="upper">
-                              Upper Component {upperSpec.upper_top_material_name ? `[${upperSpec.upper_top_material_name}]` : ""}
+                              {(upperSpec.upper_assembly_method || "sandwich_cut") === "sandwich_cut"
+                                ? "Upper & Sandwich Pieces"
+                                : `Upper Component ${upperSpec.upper_top_material_name ? `[${upperSpec.upper_top_material_name}]` : ""}`}
                             </option>
-                            {hasLining && (
+                            {(upperSpec.upper_assembly_method || "sandwich_cut") !== "sandwich_cut" && hasLining && (
                               <option value="lining">
                                 Upper Lining {liningName ? `[${liningName}]` : ""}
                               </option>
                             )}
-                            {hasCanvas && (
+                            {(upperSpec.upper_assembly_method || "sandwich_cut") !== "sandwich_cut" && hasCanvas && (
                               <option value="canvas_backing">
                                 Canvas / Reinforcement Backing {canvasName ? `[${canvasName}]` : ""}
                               </option>
@@ -3329,7 +3368,10 @@ export default function PatternYieldModal({
                                           : "#3b82f6"),
                                     }}
                                   />
-                                  <span>{piecePrefix}{comp.name?.split("(")[0]?.trim() || comp.name}</span>
+                                  <span>
+                                    {piecePrefix}{comp.name?.split("(")[0]?.trim() || comp.name}
+                                    {comp.material_name ? ` · ${comp.material_name}` : ""}
+                                  </span>
                                   <span
                                     className={`text-[9px] px-1 py-0.2 rounded font-semibold ${
                                       isSelected ? "bg-slate-800 text-amber-300" : "bg-slate-100 text-slate-600"
@@ -3610,6 +3652,10 @@ export default function PatternYieldModal({
                                       p.piece_name?.toLowerCase().includes("canvas") ||
                                       (mb.material_name && p.material_name === mb.material_name)
                                     );
+                                  }
+                                  const mbPieceIds = new Set((mb.pieces || []).map((mp) => mp.piece_id).filter(Boolean));
+                                  if (mbPieceIds.size > 0 && !mb.is_lining && !mb.is_canvas) {
+                                    return mbPieceIds.has(p.piece_id);
                                   }
                                   return (
                                     !p.piece_name?.toLowerCase().includes("canvas") &&
