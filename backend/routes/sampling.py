@@ -413,6 +413,24 @@ async def _process_and_upload_photo(
     clean_name = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", clean_name)
     clean_name = re.sub(r"_+", "_", clean_name)
 
+    if len(content) > 600_000:
+        try:
+            import io
+            from PIL import Image
+            img = Image.open(io.BytesIO(content))
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            if max(img.size) > 1400:
+                img.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=82, optimize=True)
+            compressed = buf.getvalue()
+            if len(compressed) < len(content):
+                content = compressed
+                clean_name = re.sub(r"\.[^.]+$", ".jpg", clean_name)
+        except Exception:
+            pass
+
     if is_imagekit_configured():
         try:
             ik_res = await upload_to_imagekit_async(
@@ -421,6 +439,7 @@ async def _process_and_upload_photo(
                 folder="/ssk-erp/samples_inspiration",
                 tags=["ssk-erp", "samples_inspiration"],
                 use_unique_file_name=True,
+                timeout=12.0,
             )
             url = ik_res.get("url")
             thumbnail_url = ik_res.get("thumbnail_url") or ik_res.get("thumbnailUrl") or url

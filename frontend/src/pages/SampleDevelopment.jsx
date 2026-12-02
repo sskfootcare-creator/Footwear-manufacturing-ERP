@@ -20,6 +20,51 @@ const getErrorMessage = (err, fallback = "An error occurred") => {
   }
   return friendlyAxiosError(err) || fallback;
 };
+
+const compressImageForUpload = (file, maxDim = 1400, quality = 0.82) =>
+  new Promise((resolve) => {
+    if (!file || !file.type?.startsWith("image/") || file.size < 250 * 1024) {
+      resolve(file);
+      return;
+    }
+    const img = new Image();
+    const objUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = maxDim / Math.max(width, height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob || blob.size >= file.size) {
+            resolve(file);
+            return;
+          }
+          const baseName = (file.name || "sample").replace(/\.[^.]+$/, "");
+          resolve(new File([blob], `${baseName}.jpg`, { type: "image/jpeg" }));
+        },
+        "image/jpeg",
+        quality
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(file);
+    };
+    img.src = objUrl;
+  });
 import {
   Sparkles, Plus, Search, Filter, Camera, Trash2, CheckCircle2,
   AlertCircle, ArrowRight, Layers, Hammer, ShieldAlert,
@@ -185,6 +230,9 @@ export default function SampleDevelopment() {
   };
 
   const handleOpenEdit = (sample) => {
+    setPatternYieldModalSample(null);
+    setTransferModalSample(null);
+    setDetailSample(null);
     setEditingSample(JSON.parse(JSON.stringify(sample)));
     setEditorOpen(true);
   };
@@ -385,12 +433,30 @@ export default function SampleDevelopment() {
                 <SampleCard
                   key={sample.id || sample._id}
                   sample={sample}
-                  onOpenPhotos={() => setPhotoModalSample(sample)}
+                  onOpenPhotos={() => {
+                    setPatternYieldModalSample(null);
+                    setPhotoModalSample(sample);
+                  }}
                   onOpenEdit={() => handleOpenEdit(sample)}
-                  onOpenTransfer={() => setTransferModalSample(sample)}
-                  onOpenDetail={() => setDetailSample(sample)}
+                  onOpenTransfer={() => {
+                    setPatternYieldModalSample(null);
+                    setEditorOpen(false);
+                    setDetailSample(null);
+                    setTransferModalSample(sample);
+                  }}
+                  onOpenDetail={() => {
+                    setPatternYieldModalSample(null);
+                    setEditorOpen(false);
+                    setTransferModalSample(null);
+                    setDetailSample(sample);
+                  }}
                   onPrintTechPack={() => handlePrintTechPack(sample)}
-                  onOpenPatternYield={() => setPatternYieldModalSample(sample)}
+                  onOpenPatternYield={() => {
+                    setEditorOpen(false);
+                    setTransferModalSample(null);
+                    setDetailSample(null);
+                    setPatternYieldModalSample(sample);
+                  }}
                   onStatusChange={handleStatusChange}
                   onDelete={handleDeleteSample}
                 />
@@ -482,7 +548,7 @@ export default function SampleDevelopment() {
       )}
 
       {/* ── PATTERN SCANNER & 2D YIELD CALCULATION MODAL ── */}
-      {patternYieldModalSample && (
+      {patternYieldModalSample && !editorOpen && !transferModalSample && !detailSample && (
         <PatternYieldModal
           sample={patternYieldModalSample}
           materials={materials}
@@ -2805,8 +2871,9 @@ function SpecEditorModal({ sample, materials, workers, onClose, onSaved }) {
     if (!file) return;
       setUploadingActualPhoto(true);
       try {
+      const optimizedFile = await compressImageForUpload(file);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", optimizedFile);
       const res = await http.post(`/samples/${sid}/actual-photo`, fd, {
         headers: {"Content-Type": "multipart/form-data" },
       });
