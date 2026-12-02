@@ -746,3 +746,72 @@ def test_material_form_dimensions_and_lace_material_definition():
     # Cost per pair = consumption_per_pair * 220.0
     assert calc["cost_per_pair"] > 0
 
+
+@pytest.mark.anyio
+async def test_update_sample_preserves_insole_and_sole_materials(mock_db, mock_admin_user):
+    """Verify PATCH /samples/{sid} preserves insole, sole, canvas, and buckle material IDs/names/codes."""
+    from models.sampling import SampleUpdateIn, UpperSpec, InsoleSpec, SoleSpec
+    from routes.sampling import update_sample
+
+    sid = str(ObjectId())
+    existing_sample = {
+        "_id": ObjectId(sid),
+        "sample_name": "Test Sandal",
+        "status": "in_sampling",
+    }
+    mock_db.samples.find_one = AsyncMock(return_value=existing_sample)
+    mock_db.samples.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+
+    req = MagicMock()
+    req.state.user = mock_admin_user
+    req.app.mongodb = mock_db
+
+    payload = SampleUpdateIn(
+        upper_spec=UpperSpec(
+            upper_top_material_id="mat_upper_new",
+            upper_top_material_name="New Upper PU",
+            canvas_material_id="mat_canvas_1",
+            canvas_material_name="Canvas 10oz",
+            canvas_material_code="CAN-01",
+            has_buckle=True,
+            buckle_material_id="mat_buckle_1",
+            buckle_material_name="Gold Buckle",
+            buckle_material_code="BCK-01",
+        ),
+        insole_spec=InsoleSpec(
+            base_board="cellulose_board",
+            base_board_material_id="mat_board_1",
+            base_board_material_name="Cellulose Board 2mm",
+            base_board_material_code="BRD-02",
+            cushioning_type="eva",
+            cushioning_material_id="mat_eva_1",
+            cushioning_material_name="EVA 4mm Sheet",
+            cushioning_material_code="EVA-04",
+        ),
+        sole_spec=SoleSpec(
+            sole_material="TPR Sole",
+            sole_material_id="mat_sole_1",
+            sole_material_name="TPR Moulded Sole",
+            sole_material_code="SOL-TPR",
+        ),
+    )
+
+    with patch("routes.sampling.get_db", return_value=mock_db), \
+         patch("routes.sampling._get_user", AsyncMock(return_value=mock_admin_user)):
+        await update_sample(sid=sid, payload=payload, request=req)
+
+    mock_db.samples.update_one.assert_called_once()
+    set_doc = mock_db.samples.update_one.call_args[0][1]["$set"]
+    assert set_doc["upper_spec"]["canvas_material_id"] == "mat_canvas_1"
+    assert set_doc["upper_spec"]["buckle_material_id"] == "mat_buckle_1"
+    assert set_doc["insole_spec"]["base_board_material_id"] == "mat_board_1"
+    assert set_doc["insole_spec"]["base_board_material_name"] == "Cellulose Board 2mm"
+    assert set_doc["insole_spec"]["base_board_material_code"] == "BRD-02"
+    assert set_doc["insole_spec"]["cushioning_material_id"] == "mat_eva_1"
+    assert set_doc["insole_spec"]["cushioning_material_name"] == "EVA 4mm Sheet"
+    assert set_doc["insole_spec"]["cushioning_material_code"] == "EVA-04"
+    assert set_doc["sole_spec"]["sole_material_id"] == "mat_sole_1"
+    assert set_doc["sole_spec"]["sole_material_name"] == "TPR Moulded Sole"
+    assert set_doc["sole_spec"]["sole_material_code"] == "SOL-TPR"
+
+

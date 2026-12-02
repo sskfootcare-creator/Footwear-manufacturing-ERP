@@ -204,6 +204,9 @@ class UpperSpec(BaseModel):
     upper_top_material_name: Optional[str] = None
     upper_top_material_code: Optional[str] = None
     upper_color_to_develop: Optional[str] = ""
+    canvas_material_id: Optional[str] = None
+    canvas_material_name: Optional[str] = None
+    canvas_material_code: Optional[str] = None
     canvas_backing: Optional[str] = ""
     lining_material_id: Optional[str] = None
     lining_material_name: Optional[str] = None
@@ -218,6 +221,9 @@ class UpperSpec(BaseModel):
     stitching_operation: Literal["stitching", "no_stitching"] = "stitching"
     edge_treatment: Literal["edge_coloring", "folded_edge", "raw_edge", "none"] = "none"
     has_buckle: bool = False
+    buckle_material_id: Optional[str] = None
+    buckle_material_name: Optional[str] = None
+    buckle_material_code: Optional[str] = None
     buckle_spec: Optional[str] = ""
     buckle_photo_url: Optional[str] = None
     other_hardware: Optional[str] = ""
@@ -229,9 +235,15 @@ class InsoleSpec(BaseModel):
     insole_style_code_shape: Optional[str] = ""
     flat_mould_name_shape: Optional[str] = ""
     base_board: Literal["paper_board", "cellulose_board"] = "paper_board"
+    base_board_material_id: Optional[str] = None
+    base_board_material_name: Optional[str] = None
+    base_board_material_code: Optional[str] = None
     shank_reinforced: bool = False
     cushioning_type: Literal["eva", "pu_foam", "both"] = "eva"
     cushioning_thickness_mm: str = ""
+    cushioning_material_id: Optional[str] = None
+    cushioning_material_name: Optional[str] = None
+    cushioning_material_code: Optional[str] = None
     socks_covering_type: Literal["matching", "custom"] = "matching"
     socks_material_id: Optional[str] = None
     socks_material_name: Optional[str] = None
@@ -246,6 +258,9 @@ class InsoleSpec(BaseModel):
 
 class SoleSpec(BaseModel):
     sole_material: str = "TPR"
+    sole_material_id: Optional[str] = None
+    sole_material_name: Optional[str] = None
+    sole_material_code: Optional[str] = None
     sole_type: Literal["ready_made", "die_cut"] = "ready_made"
     mould_name: Optional[str] = ""
     sole_shape: Optional[str] = "Round"
