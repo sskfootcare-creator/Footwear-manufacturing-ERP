@@ -49,6 +49,7 @@ class DispatchCreate(BaseModel):
     transporter_id: Optional[str] = None
     trans_mode: Optional[str] = None
     vehicle_type: Optional[str] = "R"
+    auto_archive: bool = False
 
 
 class PackingListGenerate(BaseModel):

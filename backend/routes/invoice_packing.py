@@ -2,6 +2,7 @@
 
 import io
 import re
+import asyncio
 import zipfile
 import base64
 import logging
@@ -298,45 +299,131 @@ async def _get_active_invoice_seqs(fy_label: str, db=None) -> set[int]:
     return used
 
 
+_INVOICE_SEQ_LOCK = asyncio.Lock()
+_ACTIVE_DISPATCH_LOCKS: set[str] = set()
+
+
+def _is_active_invoice(doc: Optional[dict]) -> bool:
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("status") in ("voided", "cancelled"):
+        return False
+    if doc.get("active") is False:
+        return False
+    return True
+
+
+def _is_active_dispatch(doc: Optional[dict]) -> bool:
+    if not isinstance(doc, dict):
+        return False
+    return doc.get("status") != "cancelled"
+
+
+async def _find_active_invoices_for_jobs(db, job_ids: list) -> list[dict]:
+    """Return active non-voided invoice documents whose job_ids intersect `job_ids`."""
+    if not job_ids or getattr(db, "invoices", None) is None:
+        return []
+    jid_set = {str(j) for j in job_ids if j}
+    if not jid_set:
+        return []
+    docs = []
+    try:
+        cursor = db.invoices.find({"job_ids": {"$in": list(jid_set)}})
+        if hasattr(cursor, "to_list"):
+            docs = await _maybe_await(cursor.to_list(10000))
+        elif inspect.isawaitable(cursor):
+            docs = await cursor
+    except Exception as e:
+        log.warning(f"Failed scanning invoices for jobs: {e}")
+    return [
+        d for d in (docs or [])
+        if _is_active_invoice(d) and (jid_set & {str(x) for x in (d.get("job_ids") or [])})
+    ]
+
+
+async def _find_active_dispatches_for_jobs(db, job_ids: list) -> list[dict]:
+    """Return active dispatch records whose job_ids intersect `job_ids`."""
+    if not job_ids or getattr(db, "dispatch_records", None) is None:
+        return []
+    jid_set = {str(j) for j in job_ids if j}
+    if not jid_set:
+        return []
+    docs = []
+    try:
+        cursor = db.dispatch_records.find({"job_ids": {"$in": list(jid_set)}})
+        if hasattr(cursor, "to_list"):
+            docs = await _maybe_await(cursor.to_list(10000))
+        elif inspect.isawaitable(cursor):
+            docs = await cursor
+    except Exception as e:
+        log.warning(f"Failed scanning dispatch_records for jobs: {e}")
+    return [
+        d for d in (docs or [])
+        if _is_active_dispatch(d) and (jid_set & {str(x) for x in (d.get("job_ids") or [])})
+    ]
+
+
 async def next_invoice_no(db=None) -> str:
-    """Generate strictly-serial SSK<FY>-XXX format (e.g. SSK26-27-020).
-    Reuses deleted/voided sequence numbers so gaps (e.g. deleted 59, 60) are filled
-    continuously rather than skipped.
+    """Generate strictly-serial unique SSK<FY>-XXX format (e.g. SSK26-27-020).
+    Protected by an async lock + active collision check to prevent duplicate
+    invoice numbers under concurrent requests or double-clicks.
     """
     if db is None:
         db = getattr(__import__("server"), "db")
-    today = datetime.now(timezone.utc)
-    yr = today.year
-    if today.month < 4:
-        fy_start = yr - 1
-    else:
-        fy_start = yr
-    fy_end = fy_start + 1
-    fy_label = f"{str(fy_start)[-2:]}-{str(fy_end)[-2:]}"
 
-    min_seq = 16 if fy_label == "26-27" else 1
-    counter_id = f"invoice_{fy_label}"
+    async with _INVOICE_SEQ_LOCK:
+        today = datetime.now(timezone.utc)
+        yr = today.year
+        fy_start = yr - 1 if today.month < 4 else yr
+        fy_end = fy_start + 1
+        fy_label = f"{str(fy_start)[-2:]}-{str(fy_end)[-2:]}"
 
-    # Strictly monotonic forward-only sequence: max(used_seqs) + 1 (never backfill old deleted gaps)
-    used_seqs = await _get_active_invoice_seqs(fy_label, db=db)
-    seq = max(used_seqs) + 1 if used_seqs else min_seq
-    if seq < min_seq:
-        seq = min_seq
+        min_seq = 16 if fy_label == "26-27" else 1
+        counter_id = f"invoice_{fy_label}"
 
-    # Keep counter doc synchronized
-    counters_coll = getattr(db, "counters", None)
-    if counters_coll is not None and hasattr(counters_coll, "update_one"):
-        try:
-            res = counters_coll.update_one(
-                {"_id": counter_id},
-                {"$set": {"seq": seq}},
-                upsert=True,
-            )
-            await _maybe_await(res)
-        except Exception as e:
-            log.warning(f"Counter sync error on {counter_id}: {e}")
+        used_seqs = await _get_active_invoice_seqs(fy_label, db=db)
+        seq = max(used_seqs) + 1 if used_seqs else min_seq
+        if seq < min_seq:
+            seq = min_seq
 
-    return f"SSK{fy_label}-{seq:03d}"
+        counters_coll = getattr(db, "counters", None)
+        if counters_coll is not None and hasattr(counters_coll, "find_one"):
+            try:
+                c_doc = await _maybe_await(counters_coll.find_one({"_id": counter_id}))
+                if isinstance(c_doc, dict) and isinstance(c_doc.get("seq"), int):
+                    seq = max(seq, c_doc["seq"] + 1)
+            except Exception:
+                pass
+
+        # Ensure candidate sequence is not present on any active invoice/dispatch record
+        while seq in used_seqs:
+            seq += 1
+
+        candidate = f"SSK{fy_label}-{seq:03d}"
+        for _ in range(50):
+            inv_coll = getattr(db, "invoices", None)
+            hit = None
+            if inv_coll is not None and hasattr(inv_coll, "find_one"):
+                probe = await _maybe_await(inv_coll.find_one({"invoice_no": candidate}))
+                if _is_active_invoice(probe) and probe.get("invoice_no") == candidate:
+                    hit = probe
+            if not hit:
+                break
+            seq += 1
+            candidate = f"SSK{fy_label}-{seq:03d}"
+
+        if counters_coll is not None and hasattr(counters_coll, "update_one"):
+            try:
+                res = counters_coll.update_one(
+                    {"_id": counter_id},
+                    {"$set": {"seq": seq}},
+                    upsert=True,
+                )
+                await _maybe_await(res)
+            except Exception as e:
+                log.warning(f"Counter sync error on {counter_id}: {e}")
+
+        return candidate
 
 
 def _extract_credit_days(payment_terms_text: str | None) -> int:
@@ -1187,6 +1274,136 @@ async def resync_invoice_sequence(request: Request):
     }
 
 
+@invoice_packing_router.get("/invoices/duplicates")
+async def get_duplicate_invoices_summary(request: Request):
+    """Identify any active duplicate invoice_no groups for admin audit/cleanup."""
+    await _get_user(request)
+    db = _get_db(request)
+    docs = await db.invoices.find(
+        {"status": {"$nin": ["voided", "cancelled"]}, "active": {"$ne": False}},
+        {"invoice_no": 1, "invoice_date": 1, "client_name": 1, "po_number": 1, "grand_total": 1, "created_at": 1},
+    ).to_list(10000)
+
+    by_no: dict = {}
+    for d in docs:
+        ino = str(d.get("invoice_no") or "").strip()
+        if not ino:
+            continue
+        by_no.setdefault(ino, []).append(d)
+
+    dups = []
+    for ino, items in by_no.items():
+        if len(items) > 1:
+            dups.append({
+                "invoice_no": ino,
+                "count": len(items),
+                "invoice_ids": [str(x["_id"]) for x in items],
+                "client_name": items[0].get("client_name"),
+                "po_number": items[0].get("po_number"),
+                "invoice_date": items[0].get("invoice_date"),
+            })
+    return {"duplicate_groups": dups, "duplicate_extra_count": sum(d["count"] - 1 for d in dups)}
+
+
+@invoice_packing_router.post("/admin/deduplicate-invoices")
+async def deduplicate_invoices(request: Request):
+    """Safely void redundant duplicate invoice documents sharing an invoice_no while keeping canonical originals."""
+    u = await _get_user(request)
+    require_roles("admin", "manager")(u)
+    db = _get_db(request)
+
+    active_docs = await db.invoices.find(
+        {"status": {"$nin": ["voided", "cancelled"]}, "active": {"$ne": False}},
+        {"file_b64": 0},
+    ).sort("created_at", 1).to_list(10000)
+
+    by_no: dict = {}
+    for d in active_docs:
+        ino = str(d.get("invoice_no") or "").strip()
+        if ino:
+            by_no.setdefault(ino, []).append(d)
+
+    pay_inv_ids = set()
+    try:
+        pay_docs = await db.payments.find({}, {"invoice_id": 1}).to_list(10000)
+        pay_inv_ids = {str(p.get("invoice_id")) for p in pay_docs if p.get("invoice_id")}
+    except Exception:
+        pass
+
+    grn_inv_ids = set()
+    try:
+        grn_docs = await db.grns.find({}, {"invoice_id": 1}).to_list(10000)
+        grn_inv_ids = {str(g.get("invoice_id")) for g in grn_docs if g.get("invoice_id")}
+    except Exception:
+        pass
+
+    voided_ids = []
+    cleaned_numbers = []
+    now = now_iso()
+
+    for ino, items in by_no.items():
+        if len(items) <= 1:
+            continue
+
+        # Score canonical keeper: payment > GRN recorded > has dispatch_record > earliest created_at
+        def _rank(doc):
+            sid = str(doc["_id"])
+            return (
+                1 if sid in pay_inv_ids else 0,
+                1 if (doc.get("grn_recorded") or sid in grn_inv_ids) else 0,
+                1 if doc.get("job_ids") else 0,
+                str(doc.get("created_at") or "") * -1 if False else 0,
+            )
+
+        # Preserve earliest item as baseline, promote only if payment/GRN is on another clone
+        best = max(items, key=lambda d: (
+            1 if str(d["_id"]) in pay_inv_ids else 0,
+            1 if (d.get("grn_recorded") or str(d["_id"]) in grn_inv_ids) else 0,
+        ))
+        best_id = str(best["_id"])
+        cleaned_numbers.append(ino)
+
+        for d in items:
+            did = str(d["_id"])
+            if did == best_id:
+                continue
+            await db.invoices.update_one(
+                {"_id": d["_id"]},
+                {"$set": {
+                    "status": "voided",
+                    "active": False,
+                    "duplicate_cleanup": True,
+                    "superseded_by_invoice_id": best_id,
+                    "voided_at": now,
+                    "voided_by": u.get("email", "system"),
+                    "void_reason": f"Duplicate invoice cleanup — merged into canonical {ino} ({best_id})",
+                }},
+            )
+            voided_ids.append(did)
+            # Re-point any jobs/dispatch records referencing the voided clone back to the keeper
+            try:
+                await db.production_jobs.update_many(
+                    {"invoice_id": did},
+                    {"$set": {"invoice_id": best_id, "invoice_no": ino}},
+                )
+            except Exception:
+                pass
+            try:
+                await db.dispatch_records.update_many(
+                    {"invoice_id": did},
+                    {"$set": {"invoice_id": best_id}},
+                )
+            except Exception:
+                pass
+
+    return {
+        "ok": True,
+        "cleaned_invoice_numbers": cleaned_numbers,
+        "voided_duplicate_count": len(voided_ids),
+        "voided_invoice_ids": voided_ids,
+    }
+
+
 @invoice_packing_router.get("/pos/{pid}/invoices")
 async def list_po_invoices(pid: str, request: Request):
     await _get_user(request)
@@ -1466,34 +1683,51 @@ async def invoice_for_jobs(payload: InvoiceGenerate, request: Request):
             )
 
     if payload.job_ids:
-        dr_existing = await db.dispatch_records.find_one({"job_ids": {"$in": payload.job_ids}})
-        if dr_existing and dr_existing.get("invoice_file_b64"):
-            raw_pdf = base64.b64decode(dr_existing.get("invoice_file_b64") or "")
-            if raw_pdf:
-                inv_no = dr_existing.get("invoice_no", "invoice")
-                return StreamingResponse(
-                    BytesIO(raw_pdf), media_type="application/pdf",
-                    headers={
-                        "Content-Disposition": f'inline; filename="{inv_no}.pdf"',
-                        "X-Dispatch-Record-Id": str(dr_existing["_id"]),
-                        "X-Invoice-Id": str(dr_existing.get("invoice_id") or dr_existing["_id"]),
-                        "X-Invoice-No": inv_no,
-                    },
-                )
+        active_drs = await _find_active_dispatches_for_jobs(db, payload.job_ids)
+        for dr_existing in active_drs:
+            if dr_existing.get("invoice_file_b64"):
+                raw_pdf = base64.b64decode(dr_existing.get("invoice_file_b64") or "")
+                if raw_pdf:
+                    inv_no = dr_existing.get("invoice_no", "invoice")
+                    return StreamingResponse(
+                        BytesIO(raw_pdf), media_type="application/pdf",
+                        headers={
+                            "Content-Disposition": f'inline; filename="{inv_no}.pdf"',
+                            "X-Dispatch-Record-Id": str(dr_existing["_id"]),
+                            "X-Invoice-Id": str(dr_existing.get("invoice_id") or dr_existing["_id"]),
+                            "X-Invoice-No": inv_no,
+                            "X-Idempotent-Replay": "true",
+                        },
+                    )
 
-        inv_existing = await db.invoices.find_one({"job_ids": {"$in": payload.job_ids}})
-        if inv_existing and inv_existing.get("file_b64"):
-            raw_pdf = base64.b64decode(inv_existing.get("file_b64") or "")
-            if raw_pdf:
-                inv_no = inv_existing.get("invoice_no", "invoice")
-                return StreamingResponse(
-                    BytesIO(raw_pdf), media_type="application/pdf",
-                    headers={
-                        "Content-Disposition": f'inline; filename="{inv_no}.pdf"',
-                        "X-Invoice-Id": str(inv_existing["_id"]),
-                        "X-Invoice-No": inv_no,
-                    },
+        active_invs = await _find_active_invoices_for_jobs(db, payload.job_ids)
+        if active_invs:
+            inv_existing = active_invs[0]
+            inv_no = inv_existing.get("invoice_no", "invoice")
+            raw_pdf = base64.b64decode(inv_existing.get("file_b64") or "") if inv_existing.get("file_b64") else b""
+            if not raw_pdf:
+                po_reb, li_reb = await _generate_invoice_payload(po, payload.job_ids, db=db)
+                inv_date_reb = inv_existing.get("invoice_date") or datetime.now().strftime("%d/%m/%Y")
+                raw_pdf = build_invoice(
+                    po_reb, inv_no, inv_date_reb,
+                    transport_mode=payload.transport_mode or inv_existing.get("transport_mode", ""),
+                    vehicle_no=payload.vehicle_no or inv_existing.get("vehicle_no", ""),
+                    supply_date=payload.supply_date or inv_existing.get("supply_date", ""),
+                    line_items=li_reb,
                 )
+                await db.invoices.update_one(
+                    {"_id": inv_existing["_id"]},
+                    {"$set": {"file_b64": base64.b64encode(raw_pdf).decode("ascii")}},
+                )
+            return StreamingResponse(
+                BytesIO(raw_pdf), media_type="application/pdf",
+                headers={
+                    "Content-Disposition": f'inline; filename="{inv_no}.pdf"',
+                    "X-Invoice-Id": str(inv_existing["_id"]),
+                    "X-Invoice-No": inv_no,
+                    "X-Idempotent-Replay": "true",
+                },
+            )
 
     po, line_items = await _generate_invoice_payload(po, payload.job_ids, db=db)
     custom_inv_no = (payload.invoice_no or "").strip()
@@ -2411,6 +2645,39 @@ async def merged_invoice(payload: dict, request: Request):
 
     if len(set([p for p in po_numbers if p])) > 1:
         raise HTTPException(400, "Cannot merge invoices across different POs")
+
+    # Guard against creating duplicate invoices for already-invoiced jobs (e.g. un-archived Dispatched cards)
+    if job_ids_all:
+        existing_invs = await _find_active_invoices_for_jobs(db, job_ids_all)
+        if existing_invs:
+            requested_set = {str(j) for j in job_ids_all}
+            first_inv = existing_invs[0]
+            first_inv_jobs = {str(j) for j in (first_inv.get("job_ids") or [])}
+            if len(existing_invs) == 1 and requested_set.issubset(first_inv_jobs) and first_inv.get("file_b64"):
+                inv_no_rep = first_inv.get("invoice_no") or "invoice"
+                return StreamingResponse(
+                    BytesIO(base64.b64decode(first_inv["file_b64"])),
+                    media_type="application/pdf",
+                    headers={
+                        "Content-Disposition": f'inline; filename="{inv_no_rep}.pdf"',
+                        "X-Invoice-Id": str(first_inv["_id"]),
+                        "X-Invoice-No": inv_no_rep,
+                        "X-Idempotent-Replay": "true",
+                    },
+                )
+            existing_nos = ", ".join(sorted({str(i.get("invoice_no") or i.get("_id")) for i in existing_invs}))
+            raise HTTPException(
+                409,
+                f"Cannot create merged invoice: selected card(s) are already billed under Invoice {existing_nos}. Move completed cards to Archive or reprint the existing invoice."
+            )
+
+        existing_drs = await _find_active_dispatches_for_jobs(db, job_ids_all)
+        if existing_drs:
+            dr_nos = ", ".join(sorted({str(d.get("invoice_no") or d.get("_id")) for d in existing_drs}))
+            raise HTTPException(
+                409,
+                f"Cannot create merged invoice: selected card(s) are already dispatched under {dr_nos}. Move completed cards to Archive."
+            )
 
     if not all_items:
         raise HTTPException(400, "No line items found across entries")
@@ -3720,7 +3987,7 @@ async def create_dispatch(payload: DispatchCreate, request: Request):
     idem_key = _extract_idempotency_key(payload, request)
     if idem_key:
         cached_dr = await db.dispatch_records.find_one({"idempotency_key": idem_key})
-        if cached_dr and cached_dr.get("zip_b64"):
+        if cached_dr and _is_active_dispatch(cached_dr) and cached_dr.get("zip_b64"):
             raw_zip = base64.b64decode(cached_dr["zip_b64"])
             inv_no = cached_dr.get("invoice_no") or "dispatch"
             return StreamingResponse(
@@ -3732,6 +3999,22 @@ async def create_dispatch(payload: DispatchCreate, request: Request):
                     "X-Idempotent-Replay": "true",
                 }
             )
+
+    # Acquire per-job concurrency lock to block simultaneous double-click dispatches
+    requested_lock_keys = sorted({str(j) for j in payload.job_ids if j})
+    if any(k in _ACTIVE_DISPATCH_LOCKS for k in requested_lock_keys):
+        raise HTTPException(409, "Dispatch already in progress for one or more selected cards. Please wait.")
+    for k in requested_lock_keys:
+        _ACTIVE_DISPATCH_LOCKS.add(k)
+
+    try:
+        return await _execute_dispatch_transaction(payload, u, db, idem_key)
+    finally:
+        for k in requested_lock_keys:
+            _ACTIVE_DISPATCH_LOCKS.discard(k)
+
+
+async def _execute_dispatch_transaction(payload: DispatchCreate, u: dict, db, idem_key: Optional[str]):
 
     # 1. Load PO
     po_doc = await db.pos.find_one({"_id": oid(payload.po_id)})
@@ -4002,14 +4285,32 @@ async def create_dispatch(payload: DispatchCreate, request: Request):
     if not line_items:
         raise HTTPException(400, "No packed quantities found — carton rows may have 0 qty")
 
-    # 5. Invoice PDF
-    existing_inv = await db.invoices.find_one({"job_ids": {"$in": effective_job_ids}})
-    if existing_inv and existing_inv.get("invoice_no"):
-        invoice_no = existing_inv["invoice_no"]
-        invoice_date = existing_inv.get("invoice_date") or datetime.now().strftime("%d/%m/%Y")
-    else:
-        invoice_no = await next_invoice_no(db=db)
-        invoice_date = datetime.now().strftime("%d/%m/%Y")
+    # 5. Prevent duplicate invoice/dispatch creation for already-billed jobs
+    active_invs = await _find_active_invoices_for_jobs(db, effective_job_ids)
+    if active_invs:
+        existing_inv = active_invs[0]
+        existing_no = existing_inv.get("invoice_no") or str(existing_inv.get("_id"))
+        active_drs = await _find_active_dispatches_for_jobs(db, effective_job_ids)
+        for dr in active_drs:
+            if dr.get("zip_b64"):
+                raw_zip = base64.b64decode(dr["zip_b64"])
+                return StreamingResponse(
+                    BytesIO(raw_zip),
+                    media_type="application/zip",
+                    headers={
+                        "Content-Disposition": f'attachment; filename="{existing_no}-dispatch.zip"',
+                        "X-Dispatch-Record-Id": str(dr["_id"]),
+                        "X-Invoice-No": existing_no,
+                        "X-Idempotent-Replay": "true",
+                    },
+                )
+        raise HTTPException(
+            409,
+            f"Invoice {existing_no} already exists for these production card(s). Move completed cards to Archive or void {existing_no} before re-dispatching.",
+        )
+
+    invoice_no = await next_invoice_no(db=db)
+    invoice_date = datetime.now().strftime("%d/%m/%Y")
     invoice_pdf = build_invoice(
         po, invoice_no, invoice_date,
         transport_mode=payload.transport_mode or "",
@@ -4167,6 +4468,19 @@ async def create_dispatch(payload: DispatchCreate, request: Request):
 
     # 11. Advance job stages with invoice_id and invoice_no
     await _flag_jobs(effective_job_ids, "invoice_generated_at", invoice_id=invoice_id, invoice_no=invoice_no, dispatch_record_id=dispatch_record_id, db=db)
+
+    if getattr(payload, "auto_archive", False) and effective_job_ids:
+        now_arch = now_iso()
+        arch_oids = [oid(j) for j in effective_job_ids if j]
+        if arch_oids:
+            await db.production_jobs.update_many(
+                {"_id": {"$in": arch_oids}},
+                {"$set": {
+                    "archived": True,
+                    "archived_at": now_arch,
+                    "packing_generated_at": now_arch,
+                }},
+            )
 
     # 12. ZIP all documents
     date_tag = datetime.now().strftime("%Y%m%d-%H%M")

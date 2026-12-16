@@ -35,6 +35,7 @@ import WarehouseReports from "@/pages/WarehouseReports";
 import WarehouseQRSheet from "@/pages/WarehouseQRSheet";
 import PendingProductList from "@/pages/PendingProductList";
 import ListingFormats from "@/pages/ListingFormats";
+import CatalogueGenerator from "@/pages/CatalogueGenerator";
 import OrderImportFormats from "@/pages/OrderImportFormats";
 import SelectWorkspace from "@/pages/SelectWorkspace";
 import ResetPassword from "@/pages/ResetPassword";
@@ -93,6 +94,7 @@ const ROUTE_PERMISSIONS = {
   "warehouse/reports": { roles: ["admin", "manager"], modules: ["online", "reports"] },
   "warehouse/qr": { roles: ["admin", "manager", "production"], modules: ["online", "inventory"] },
   "pending-list": { roles: ["admin", "manager", "production"], modules: ["online", "inventory"] },
+  "catalogue-generator": { roles: ["admin", "manager", "production", "sales"], modules: ["online", "production", "orders_sales"] },
   "listing-formats": { roles: ["admin"], modules: ["settings_admin"] },
   "order-import-formats": { roles: ["admin"], modules: ["settings_admin"] },
   "settings": { roles: ["admin", "manager"], modules: ["settings_admin"] },
@@ -243,6 +245,7 @@ function App() {
             <Route path="warehouse/reports" element={<RouteGuard path="warehouse/reports"><WarehouseReports /></RouteGuard>} />
             <Route path="warehouse/qr" element={<RouteGuard path="warehouse/qr"><WarehouseQRSheet /></RouteGuard>} />
             <Route path="pending-list" element={<RouteGuard path="pending-list"><PendingProductList /></RouteGuard>} />
+            <Route path="catalogue-generator" element={<RouteGuard path="catalogue-generator"><CatalogueGenerator /></RouteGuard>} />
             <Route path="listing-formats" element={<RouteGuard path="listing-formats"><ListingFormats /></RouteGuard>} />
             <Route path="order-import-formats" element={<RouteGuard path="order-import-formats"><OrderImportFormats /></RouteGuard>} />
             <Route path="settings" element={<RouteGuard path="settings"><Settings /></RouteGuard>} />

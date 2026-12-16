@@ -8,7 +8,7 @@ import {
   Warehouse, IndianRupee, Settings as SettingsIcon, ReceiptIndianRupee,
   BookOpen, Truck, ArrowLeftRight, ShoppingBag, Package,
   ClipboardList, PackageOpen, ChevronLeft, MoreHorizontal, X,
-  Check, Bell, TrendingUp, Landmark, MailCheck, Sparkles,
+  Check, Bell, TrendingUp, Landmark, MailCheck, Sparkles, FileSpreadsheet,
 } from "lucide-react";
 import AlertBanner from "@/components/AlertBanner";
 
@@ -68,6 +68,7 @@ const NAV_GROUPS = [
     workspaces: ["online", "management"],
     items: [
       { to: "/online-pipeline",      label: "Online Style Pipeline", icon: Layers,       modules: ["online", "production"] },
+      { to: "/catalogue-generator",  label: "Catalogue Auto-Filler", icon: FileSpreadsheet, modules: ["online", "production", "orders_sales"] },
       { to: "/sku-map",              label: "SKU Mapping",           icon: ArrowLeftRight,modules: ["online"] },
       { to: "/ready-stock",          label: "Ready Stock",           icon: Boxes,         modules: ["online", "inventory"] },
       { to: "/online-orders",        label: "Online Orders",         icon: ShoppingBag,   modules: ["online"] },
@@ -111,6 +112,7 @@ const PAGE_TITLES = {
   "/defects":              "Defects",
   "/reports":              "Reports",
   "/online-pipeline":      "Online Style Pipeline",
+  "/catalogue-generator":  "Portal Catalogue Auto-Filler",
   "/sku-map":              "SKU Mapping",
   "/ready-stock":          "Ready Stock",
   "/online-orders":        "Online Orders",

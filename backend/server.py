@@ -111,6 +111,7 @@ from routes.staff_payroll import staff_payroll_router
 from routes.investors import investors_router
 from routes.email_inbox import email_inbox_router
 from routes.sampling import sampling_router
+from routes.catalogue import catalogue_router
 from routes.vendors import vendors_router
 from routes.banking import banking_router
 from routes.reports import reports_router
@@ -2098,6 +2099,7 @@ app.include_router(online_returns_router)
 app.include_router(investors_router)
 app.include_router(email_inbox_router)
 app.include_router(sampling_router)
+app.include_router(catalogue_router)
 
 
 

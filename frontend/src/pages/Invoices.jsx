@@ -86,6 +86,37 @@ export default function Invoices() {
   const [editingDirectInvoice, setEditingDirectInvoice] = useState(null);
   const [reminderFor, setReminderFor] = useState(null);
   const [showBatchReminderModal, setShowBatchReminderModal] = useState(false);
+  const [cleaningDups, setCleaningDups] = useState(false);
+
+  const duplicateSummary = useMemo(() => {
+    const counts = {};
+    for (const r of rows) {
+      const no = String(r.invoice_no || "").trim();
+      if (!no) continue;
+      counts[no] = (counts[no] || 0) + 1;
+    }
+    const entries = Object.entries(counts).filter(([, c]) => c > 1);
+    return {
+      numbers: entries.map(([no, c]) => `${no} (×${c})`),
+      extraCount: entries.reduce((s, [, c]) => s + (c - 1), 0),
+    };
+  }, [rows]);
+
+  const handleCleanupDuplicates = async () => {
+    if (!window.confirm(`Clean up ${duplicateSummary.extraCount} duplicate invoice record(s)? The canonical original of each invoice number will be kept.`)) {
+      return;
+    }
+    setCleaningDups(true);
+    try {
+      const res = await http.post("/admin/deduplicate-invoices");
+      alert(`Cleaned up ${res.data?.voided_duplicate_count || 0} duplicate invoice(s): ${(res.data?.cleaned_invoice_numbers || []).join(", ")}`);
+      await load();
+    } catch (e) {
+      alert("Duplicate cleanup failed: " + (e.response?.data?.detail || e.message));
+    } finally {
+      setCleaningDups(false);
+    }
+  };
 
   const load = async () => {
     try {
@@ -309,6 +340,31 @@ export default function Invoices() {
                 View overdue →
               </button>
             </div>
+          </Card>
+        )}
+
+        {/* Duplicate Invoice Alert Banner */}
+        {duplicateSummary.extraCount > 0 && (
+          <Card className="p-4 border-l-4 border-red-600 bg-red-50 flex flex-wrap items-center justify-between gap-3" data-testid="duplicate-invoice-banner">
+            <div className="flex items-start gap-2.5 text-sm text-red-900">
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  Duplicate Invoice Numbers Detected ({duplicateSummary.extraCount} duplicate row{duplicateSummary.extraCount > 1 ? "s" : ""})
+                </div>
+                <div className="text-xs text-red-800 mt-0.5">
+                  Conflicting invoice numbers: <strong>{duplicateSummary.numbers.join(", ")}</strong>
+                </div>
+              </div>
+            </div>
+            <BtnPrimary
+              onClick={handleCleanupDuplicates}
+              disabled={cleaningDups}
+              data-testid="cleanup-duplicates-btn"
+              className="bg-red-700 border-red-700 hover:bg-red-800 text-xs"
+            >
+              {cleaningDups ? "Cleaning up..." : "Clean Up Duplicates"}
+            </BtnPrimary>
           </Card>
         )}
 

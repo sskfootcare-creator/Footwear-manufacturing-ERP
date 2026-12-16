@@ -853,14 +853,15 @@ export default function Production() {
 
     // 2b. If invoice already exists for this card, re-download without re-creating
     const existingInvId = group.invoice_id || group.rows?.find(r => r.invoice_id)?.invoice_id;
-    const existingInvNo = group.invoice_no || group.rows?.find(r => r.invoice_no)?.invoice_no;
+    const existingInvNo = group.invoice_no || group.invoice_number || group.rows?.find(r => r.invoice_no || r.invoice_number)?.invoice_no || group.rows?.find(r => r.invoice_number)?.invoice_number;
     if (existingInvId) {
       try {
         const res = await http.get(`/invoices/${existingInvId}/file`, { responseType: "blob" });
         triggerDownload(res.data, `Invoice-${existingInvNo || "job"}.pdf`, "application/pdf");
         return;
       } catch (err) {
-        console.warn("Could not download existing invoice file, falling back to generate...", err);
+        alert(`Invoice ${existingInvNo || existingInvId} already exists, but its PDF could not be fetched. Please view it in the Invoices page instead of generating a duplicate.`);
+        return;
       }
     }
 
@@ -1136,13 +1137,27 @@ export default function Production() {
                 <span className="inline sm:hidden">Dispatch ({qcPackSelectedCount})</span>
               </BtnPrimary>
             )}
-            {dispatchedCount > 0 && (
-              <BtnPrimary onClick={downloadMergedInvoice} disabled={merging} data-testid="merged-invoice-btn" className="px-3 sm:px-4 flex items-center gap-1">
-                <FileDown className="w-3.5 h-3.5 inline" />
-                <span className="hidden sm:inline">{merging ? "..." : `Merge Invoice (${dispatchedCount})`}</span>
-                <span className="inline sm:hidden">({dispatchedCount})</span>
-              </BtnPrimary>
-            )}
+            {dispatchedCount > 0 && (() => {
+              const selList = Object.values(selected);
+              const alreadyInvoicedSel = selList.some((g) => {
+                const jids = (g.rows || []).map((r) => r.id);
+                return Boolean(
+                  g.invoice_id ||
+                  g.invoice_no ||
+                  g.invoice_number ||
+                  jids.some((id) => dispatchRecordByJobId[id]) ||
+                  g.rows?.some((r) => r.invoice_id || r.invoice_no || r.invoice_number)
+                );
+              });
+              if (alreadyInvoicedSel) return null;
+              return (
+                <BtnPrimary onClick={downloadMergedInvoice} disabled={merging} data-testid="merged-invoice-btn" className="px-3 sm:px-4 flex items-center gap-1">
+                  <FileDown className="w-3.5 h-3.5 inline" />
+                  <span className="hidden sm:inline">{merging ? "..." : `Merge Invoice (${dispatchedCount})`}</span>
+                  <span className="inline sm:hidden">({dispatchedCount})</span>
+                </BtnPrimary>
+              );
+            })()}
             {dispatchedCount > 0 && (
               <BtnPrimary onClick={openPackingMerged} data-testid="merged-packing-btn"
                 className="bg-[#16A34A] border-[#16A34A] hover:bg-[#0F7A36] px-3 sm:px-4 flex items-center gap-1">
@@ -1276,6 +1291,35 @@ export default function Production() {
                         </div>
                       </div>
                     )}
+                    {s.key === "dispatched" && (() => {
+                      const invoicedGroups = groups.filter((g) => {
+                        const jids = (g.rows || []).map((r) => r.id);
+                        return Boolean(
+                          g.invoice_id ||
+                          g.invoice_no ||
+                          g.invoice_number ||
+                          jids.some((id) => dispatchRecordByJobId[id]) ||
+                          g.rows?.some((r) => r.invoice_id || r.invoice_no || r.invoice_number)
+                        );
+                      });
+                      if (!invoicedGroups.length) return null;
+                      const allInvJobIds = invoicedGroups.flatMap((g) => (g.rows || []).map((r) => r.id));
+                      return (
+                        <div className="mt-2 pt-2 border-t border-orange-200 flex items-center justify-between gap-2 text-[11px] text-amber-900">
+                          <span className="font-semibold truncate">
+                            {invoicedGroups.length} invoiced card{invoicedGroups.length > 1 ? "s" : ""} ready for archive
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => archiveDispatchedJobs(allInvJobIds, `${invoicedGroups.length} invoiced card(s)`)}
+                            className="px-2 py-0.5 bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-[10px] uppercase rounded flex items-center gap-1 flex-shrink-0"
+                            data-testid="dispatched-archive-all-btn"
+                          >
+                            <Archive className="w-3 h-3 text-amber-400" /> Archive All
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="space-y-3">
@@ -2587,11 +2631,22 @@ function ColorGroupCard(props) {
               <Archive className="w-3 h-3 text-amber-400" /> Move to Archive
             </button>
           )}
-          {isDispatched && (
-            <button onClick={() => onDownloadInvoice(group)} className="text-[10px] uppercase tracking-wider font-bold text-white bg-[#C27842] hover:bg-[#A65D24] px-3 py-1 flex items-center gap-1" data-testid={`invoice-btn-${group.key}`}>
-              <FileDown className="w-3 h-3" /> Invoice
-            </button>
-          )}
+          {isDispatched && (() => {
+            const existingInvNo = drec?.invoice_no || group.invoice_no || group.invoice_number || group.rows?.find(r => r.invoice_no || r.invoice_number)?.invoice_no || group.rows?.find(r => r.invoice_number)?.invoice_number;
+            const hasInv = Boolean(drec || existingInvNo || group.invoice_id || group.rows?.some(r => r.invoice_id));
+            return (
+              <>
+                {hasInv && (
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-300 rounded" data-testid={`invoiced-badge-${group.key}`}>
+                    Invoiced{existingInvNo ? `: ${existingInvNo}` : ""}
+                  </span>
+                )}
+                <button onClick={() => onDownloadInvoice(group)} className="text-[10px] uppercase tracking-wider font-bold text-white bg-[#C27842] hover:bg-[#A65D24] px-3 py-1 flex items-center gap-1" data-testid={`invoice-btn-${group.key}`}>
+                  <FileDown className="w-3 h-3" /> {hasInv ? "Reprint Invoice" : "Invoice"}
+                </button>
+              </>
+            );
+          })()}
           {isDispatched && (
             <button onClick={onPacking} className="text-[10px] uppercase tracking-wider font-bold text-white bg-[#16A34A] hover:bg-[#0F7A36] px-3 py-1 flex items-center gap-1" data-testid={`packing-btn-${group.key}`}>
               <Package className="w-3 h-3" /> Packing List
@@ -5979,6 +6034,8 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
   const [err, setErr] = useState(null);
   const [unpackedCards, setUnpackedCards] = useState([]);
   const [archiving, setArchiving] = useState(false);
+  const [archivedDone, setArchivedDone] = useState(false);
+  const [idemKey] = useState(() => `disp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const handleVerifyAndArchive = async () => {
     if (!jobIds.length) return;
@@ -5986,6 +6043,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
     try {
       const res = await http.post("/production/jobs/archive", { job_ids: jobIds });
       const count = res.data?.archived_count || jobIds.length;
+      setArchivedDone(true);
       alert(`Verified and moved ${count} production card(s) to Archive.`);
       onSuccess?.();
       await load();
@@ -5995,6 +6053,22 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
     } finally {
       setArchiving(false);
     }
+  };
+
+  // Industry-standard safety net: if operator skips clicking "Verify & Move to Archive"
+  // and closes the modal after generating dispatch docs, automatically archive the dispatched cards.
+  const handleSafeClose = async () => {
+    if (done && !archivedDone && jobIds.length > 0 && !archiving) {
+      try {
+        await http.post("/production/jobs/archive", { job_ids: jobIds });
+        setArchivedDone(true);
+        onSuccess?.();
+        await load();
+      } catch (e) {
+        console.warn("Auto-archive on dispatch dialog close failed:", e);
+      }
+    }
+    onClose();
   };
 
   useEffect(() => {
@@ -6055,6 +6129,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
       const payload = {
         job_ids: jobIds,
         po_id: poId,
+        idempotency_key: idemKey,
         dispatch_quantities: Object.fromEntries(
           Object.entries(dispatchQuantities).map(([k, v]) => [k, v === "" ? 0 : Number(v)])
         ),
@@ -6118,7 +6193,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
             )}
           </div>
           <button
-            onClick={onClose}
+            onClick={handleSafeClose}
             className="p-2 hover:bg-white/20 touch-manipulation flex-shrink-0"
             aria-label="Close"
           >
@@ -6360,7 +6435,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
 
               <div className="pt-3 border-t border-teal-200/80 flex items-center justify-between gap-3 flex-wrap">
                 <div className="text-xs text-teal-900 font-medium">
-                  Verified documents? Move dispatched cards to Archive:
+                  Verified documents? Cards automatically archive when you close, or move now:
                 </div>
                 <button
                   type="button"
@@ -6379,7 +6454,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
 
         {/* Footer */}
         <div className="bg-slate-50 border-t border-slate-200 px-6 py-4 flex items-center justify-between shrink-0 gap-3">
-          <button onClick={onClose} className="text-sm text-slate-600 hover:text-slate-900 font-medium">{done ? "Close" : "Cancel"}</button>
+          <button onClick={handleSafeClose} className="text-sm text-slate-600 hover:text-slate-900 font-medium">{done ? "Close & Auto-Archive" : "Cancel"}</button>
           {done ? (
             <button
               type="button"
