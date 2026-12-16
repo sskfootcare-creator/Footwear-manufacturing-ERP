@@ -18,7 +18,134 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from routes.invoice_packing import invoice_packing_router, next_invoice_no
-from tests.test_invoice_packing_routes import MockCursor, MockInvoiceDB
+
+
+class MockCursor:
+    def __init__(self, docs):
+        self.docs = list(docs)
+
+    def sort(self, *_args, **_kwargs):
+        return self
+
+    def skip(self, *_args):
+        return self
+
+    async def to_list(self, limit=10000):
+        return self.docs[:limit]
+
+
+def _make_mock_coll(store: dict):
+    coll = MagicMock()
+
+    async def _find_one(q=None, *_args):
+        q = q or {}
+        if "_id" in q:
+            return store.get(str(q["_id"]))
+        for d in store.values():
+            matched = True
+            for k, v in q.items():
+                if k == "invoice_no" and isinstance(v, str) and d.get("invoice_no") != v:
+                    matched = False
+                    break
+                if k == "job_ids" and isinstance(v, dict) and "$in" in v:
+                    if not (set(d.get("job_ids") or []) & set(v["$in"])):
+                        matched = False
+                        break
+                if k == "idempotency_key" and d.get("idempotency_key") != v:
+                    matched = False
+                    break
+            if matched:
+                return d
+        return None
+
+    def _find(q=None, *_args):
+        q = q or {}
+        out = []
+        for d in store.values():
+            if "job_ids" in q and isinstance(q["job_ids"], dict) and "$in" in q["job_ids"]:
+                if not (set(d.get("job_ids") or []) & set(q["job_ids"]["$in"])):
+                    continue
+            if "job_id" in q and isinstance(q["job_id"], dict) and "$in" in q["job_id"]:
+                if d.get("job_id") not in q["job_id"]["$in"]:
+                    continue
+            if "status" in q and isinstance(q["status"], str) and d.get("status") != q["status"]:
+                continue
+            out.append(d)
+        return MockCursor(out)
+
+    async def _insert_one(doc):
+        oid_val = doc.get("_id") or ObjectId()
+        doc["_id"] = oid_val
+        store[str(oid_val)] = doc
+        return MagicMock(inserted_id=oid_val)
+
+    async def _update_one(match, upd, upsert=False):
+        target = None
+        if "_id" in match:
+            target = store.get(str(match["_id"]))
+        if target is None and upsert:
+            target = dict(match)
+            store[str(match["_id"])] = target
+        if target is not None:
+            if "$set" in upd:
+                target.update(upd["$set"])
+            if "$push" in upd:
+                for k, v in upd["$push"].items():
+                    target.setdefault(k, []).append(v)
+        return MagicMock(modified_count=1 if target else 0)
+
+    async def _update_many(match, upd):
+        cnt = 0
+        oids = set(str(x) for x in (match.get("_id", {}) or {}).get("$in", []))
+        for k, d in store.items():
+            if oids and k not in oids:
+                continue
+            if "invoice_id" in match and d.get("invoice_id") != match["invoice_id"]:
+                continue
+            if "$set" in upd:
+                d.update(upd["$set"])
+                cnt += 1
+        return MagicMock(modified_count=cnt)
+
+    coll.find_one = AsyncMock(side_effect=_find_one)
+    coll.find = MagicMock(side_effect=_find)
+    coll.insert_one = AsyncMock(side_effect=_insert_one)
+    coll.update_one = AsyncMock(side_effect=_update_one)
+    coll.update_many = AsyncMock(side_effect=_update_many)
+    return coll
+
+
+class MockInvoiceDB:
+    def __init__(self):
+        self.invoices_store = {}
+        self.dispatch_records_store = {}
+        self.packing_cartons_store = {}
+        self.packing_lists_store = {}
+        self.packing_templates_store = {}
+        self.sku_ean_codes_store = {}
+        self.production_jobs_store = {}
+        self.pos_store = {}
+        self.counters_store = {}
+        self.payments_store = {}
+        self.grns_store = {}
+        self.settings_store = {}
+        self.sku_map_store = {}
+
+        self.invoices = _make_mock_coll(self.invoices_store)
+        self.dispatch_records = _make_mock_coll(self.dispatch_records_store)
+        self.packing_cartons = _make_mock_coll(self.packing_cartons_store)
+        self.packing_lists = _make_mock_coll(self.packing_lists_store)
+        self.packing_templates = _make_mock_coll(self.packing_templates_store)
+        self.sku_ean_codes = _make_mock_coll(self.sku_ean_codes_store)
+        self.production_jobs = _make_mock_coll(self.production_jobs_store)
+        self.pos = _make_mock_coll(self.pos_store)
+        self.counters = _make_mock_coll(self.counters_store)
+        self.payments = _make_mock_coll(self.payments_store)
+        self.grns = _make_mock_coll(self.grns_store)
+        self.settings = _make_mock_coll(self.settings_store)
+        self.sku_map = _make_mock_coll(self.sku_map_store)
+        self.po_ean_codes = _make_mock_coll({})
+        self.audit_logs = MagicMock(insert_one=AsyncMock(return_value=MagicMock(inserted_id="audit_1")))
 
 
 def _setup_mock_app(mock_env, monkeypatch):
@@ -208,12 +335,12 @@ def test_deduplicate_legacy_invoices_keeps_canonical_and_voids_clones(monkeypatc
     inv_b1 = ObjectId()
     inv_b2 = ObjectId()
 
-    env.invoices_store = {
+    env.invoices_store.update({
         str(inv_a1): {"_id": inv_a1, "invoice_no": "SSK26-27-065", "invoice_date": "16/12/2026", "po_number": "2228012913", "client_name": "YARAM SILK MILLS LTD.", "created_at": "2026-12-16T09:00:00Z", "active": True},
         str(inv_a2): {"_id": inv_a2, "invoice_no": "SSK26-27-065", "invoice_date": "16/12/2026", "po_number": "2228012913", "client_name": "YARAM SILK MILLS LTD.", "created_at": "2026-12-16T09:01:00Z", "active": True},
         str(inv_b1): {"_id": inv_b1, "invoice_no": "SSK26-27-068", "invoice_date": "16/12/2026", "po_number": "2228012912", "client_name": "YARAM SILK MILLS LTD.", "created_at": "2026-12-16T09:05:00Z", "active": True},
         str(inv_b2): {"_id": inv_b2, "invoice_no": "SSK26-27-068", "invoice_date": "16/12/2026", "po_number": "2228012912", "client_name": "YARAM SILK MILLS LTD.", "created_at": "2026-12-16T09:06:00Z", "grn_recorded": True, "active": True},
-    }
+    })
 
     # Check summary before cleanup
     res_dup = client.get("/api/invoices/duplicates")
