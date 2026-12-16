@@ -1060,21 +1060,61 @@ export default function PatternYieldModal({
     }
   };
 
-  // Upload A4 Scan with dark bed calibration
+  // Downscale huge multi-MB A4 flatbed scans on client canvas to avoid upload/proxy timeouts
+  // while keeping ~265 DPI resolution (2200px max edge) for exact contour extraction.
+  const prepareScanUploadFile = async (file) => {
+    if (!file || file.size <= 3_500_000 || !file.type?.startsWith("image/")) {
+      return file;
+    }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = dataUrl;
+      });
+      const maxEdge = 2200;
+      let { width, height } = img;
+      if (width > maxEdge || height > maxEdge) {
+        const scale = Math.min(maxEdge / width, maxEdge / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      if (blob && blob.size < file.size) {
+        return new File([blob], file.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" });
+      }
+    } catch {
+      // Fallback to original file cleanly if browser canvas fails
+    }
+    return file;
+  };
+
   // Upload A4 Scan with category and dark bed calibration
   const handleFileUpload = async (file, category = activeScanCategory || "upper") => {
     if (!file) return;
     setScanning(true);
     setUploadError("");
 
-    const formData = new FormData();
-    formData.append("file", file);
-
     try {
+      const uploadFile = await prepareScanUploadFile(file);
+      const formData = new FormData();
+      formData.append("file", uploadFile);
+
       const res = await http.post(
         `/samples/${sid}/pattern-scan?background_mode=${backgroundMode}&component_category=${category}`,
         formData,
-        { headers: { "Content-Type": "multipart/form-data" } }
+        { timeout: 120000 }
       );
 
       if (res.data?.ok || res.data?.status === "success") {

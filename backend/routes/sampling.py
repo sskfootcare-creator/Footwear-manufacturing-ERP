@@ -1590,9 +1590,10 @@ async def scan_sample_pattern(
         category_label="pattern_scan",
     )
 
-    # Extract pattern pieces using computer vision with dark background support
+    # Extract pattern pieces using computer vision in worker thread (never block asyncio event loop)
     try:
-        scan_result = extract_patterns_from_image_bytes(
+        scan_result = await asyncio.to_thread(
+            extract_patterns_from_image_bytes,
             image_bytes=content,
             min_area_sqcm=min_area_sqcm,
             threshold_override=threshold,
@@ -1602,7 +1603,6 @@ async def scan_sample_pattern(
         logger.error(f"Pattern contour extraction failed: {cv_err}")
         raise HTTPException(400, f"Failed to extract pattern contours: {str(cv_err)}")
 
-    # Upload scanned pattern file to storage (ImageKit or local)
     comp_norm = component_category.lower().strip()
     caption_label = (
         "A4 Lining Pattern Scan" if comp_norm == "lining"
@@ -1610,16 +1610,6 @@ async def scan_sample_pattern(
         else "A4 Upper Pattern Scan"
     )
     photo_id = f"pat_{comp_norm}_{os.urandom(6).hex()}"
-    photo_entry = await _process_and_upload_photo(
-        content=content,
-        safe_name=f"pattern_{comp_norm}_{safe_name}",
-        folder_id=f"{sid}/patterns",
-        photo_id=photo_id,
-        is_primary=False,
-        caption=caption_label,
-    )
-
-    pattern_scan_url = photo_entry.get("url") or photo_entry.get("display_url") or ""
     raw_pieces = scan_result.get("pattern_pieces") or []
     u_spec = sample.get("upper_spec") or {}
 
@@ -1645,17 +1635,29 @@ async def scan_sample_pattern(
             p_dict["placement"] = "Upper"
         new_pieces.append(p_dict)
 
-    # Separate & upload individual cropped piece images to digital folder
-    piece_crops = extract_piece_images_from_bytes(content, new_pieces)
-    piece_folder_entries = []
+    # Crop piece images in worker thread, then upload main scan + all pieces concurrently
+    piece_crops = await asyncio.to_thread(extract_piece_images_from_bytes, content, new_pieces)
+
+    main_upload_coro = _process_and_upload_photo(
+        content=content,
+        safe_name=f"pattern_{comp_norm}_{safe_name}",
+        folder_id=f"{sid}/patterns",
+        photo_id=photo_id,
+        is_primary=False,
+        caption=caption_label,
+    )
+
+    piece_upload_meta = []
+    piece_upload_coros = []
     for idx, p_dict in enumerate(new_pieces):
         pid = p_dict.get("piece_id")
         crop_bytes = piece_crops.get(pid)
         if crop_bytes:
             safe_pname = re.sub(r"[^a-zA-Z0-9_-]+", "_", p_dict.get("piece_name") or f"piece_{idx + 1}").strip("_")
             piece_photo_id = f"piece_{comp_norm}_{idx + 1}_{os.urandom(4).hex()}"
-            try:
-                p_photo = await _process_and_upload_photo(
+            piece_upload_meta.append((idx, pid, piece_photo_id, p_dict))
+            piece_upload_coros.append(
+                _process_and_upload_photo(
                     content=crop_bytes,
                     safe_name=f"piece_{idx + 1}_{safe_pname}.jpg",
                     folder_id=f"{sid}/patterns/pieces",
@@ -1663,15 +1665,30 @@ async def scan_sample_pattern(
                     is_primary=False,
                     caption=f"Piece {idx + 1}: {p_dict.get('piece_name')}",
                 )
-                p_dict["piece_photo_url"] = p_photo.get("display_url") or p_photo.get("url") or ""
-                p_dict["piece_thumbnail_url"] = p_photo.get("thumbnail_url") or p_dict["piece_photo_url"]
-                p_dict["piece_photo_id"] = piece_photo_id
-                p_photo["piece_id"] = pid
-                p_photo["piece_name"] = p_dict.get("piece_name")
-                p_photo["component"] = p_dict.get("component")
-                piece_folder_entries.append(p_photo)
-            except Exception as up_err:
-                logger.warning(f"Failed to upload separated piece image for {pid}: {up_err}")
+            )
+
+    upload_results = await asyncio.gather(main_upload_coro, *piece_upload_coros, return_exceptions=True)
+    main_res = upload_results[0]
+    if isinstance(main_res, Exception):
+        logger.warning(f"Main scan photo upload fallback/error: {main_res}")
+        photo_entry = {"photo_id": photo_id, "url": "", "display_url": "", "caption": caption_label}
+    else:
+        photo_entry = main_res
+
+    pattern_scan_url = photo_entry.get("url") or photo_entry.get("display_url") or ""
+
+    piece_folder_entries = []
+    for (idx, pid, piece_photo_id, p_dict), p_res in zip(piece_upload_meta, upload_results[1:]):
+        if isinstance(p_res, Exception):
+            logger.warning(f"Failed to upload separated piece image for {pid}: {p_res}")
+            continue
+        p_dict["piece_photo_url"] = p_res.get("display_url") or p_res.get("url") or ""
+        p_dict["piece_thumbnail_url"] = p_res.get("thumbnail_url") or p_dict["piece_photo_url"]
+        p_dict["piece_photo_id"] = piece_photo_id
+        p_res["piece_id"] = pid
+        p_res["piece_name"] = p_dict.get("piece_name")
+        p_res["component"] = p_dict.get("component")
+        piece_folder_entries.append(p_res)
 
     # Merge with existing pattern pieces: preserve other components
     existing_pieces = sample.get("pattern_pieces") or []
@@ -1702,8 +1719,9 @@ async def scan_sample_pattern(
     ]
     materials_info = await _fetch_materials_info(db, mat_ids)
 
-    # Calculate nesting simulation across all components
-    initial_yield = simulate_nesting(
+    # Calculate nesting simulation off the event loop so server stays responsive
+    initial_yield = await asyncio.to_thread(
+        simulate_nesting,
         pieces=merged_pieces,
         material_type="roll",
         roll_width_inches=54.0,

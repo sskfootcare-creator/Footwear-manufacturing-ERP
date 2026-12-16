@@ -508,6 +508,24 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception(f"Unhandled error on {request.method} {request.url.path}: {exc}")
+    headers = {}
+    origin = request.headers.get("origin")
+    if origin and (
+        origin in _clean_origins
+        or (_cors_regex and re.match(_cors_regex, origin))
+    ):
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal server error: {str(exc)}"},
+        headers=headers,
+    )
+
+
 api = APIRouter(prefix="/api")
 
 # ---------- Object Storage / Local Uploads ----------
