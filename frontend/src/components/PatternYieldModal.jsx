@@ -3542,14 +3542,20 @@ export default function PatternYieldModal({
                           )}
 
                           {/* Placed Items (Zero Overlap & Isolated to Selected Component) */}
-                          {placed.map((item, idx) => (
+                          {placed.map((item, idx) => {
+                            const itemPathD =
+                              item.svg_path ||
+                              item.svg_polygon ||
+                              activeComponent?.visual_nesting_preview?.svg_paths?.[item.svg_ref] ||
+                              prev?.svg_paths?.[item.svg_ref];
+                            return (
                             <g
                               key={idx}
                               transform={`translate(${item.x_mm}, ${item.y_mm})`}
                             >
-                              {item.svg_path || item.svg_polygon ? (
+                              {itemPathD ? (
                                 <path
-                                  d={item.svg_path || item.svg_polygon}
+                                  d={itemPathD}
                                   fill={item.color || activeComponent?.color || "#3b82f6"}
                                   fillOpacity="0.75"
                                   stroke="#1e293b"
@@ -3583,7 +3589,8 @@ export default function PatternYieldModal({
                                 </text>
                               )}
                             </g>
-                          ))}
+                            );
+                          })}
                         </svg>
                       </div>
                     </div>

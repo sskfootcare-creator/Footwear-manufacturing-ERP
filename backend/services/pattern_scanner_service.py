@@ -155,17 +155,19 @@ def extract_patterns_from_image_bytes(
         perimeter_px = float(cv2.arcLength(c, True))
         perimeter_mm = round(perimeter_px / scale_px_per_mm, 1)
 
-        # Polygon simplification for web rendering & nesting
-        epsilon = 0.0025 * perimeter_px
+        # Polygon simplification for web rendering & nesting (keeps exact contourArea intact)
+        epsilon = 0.0035 * perimeter_px
         approx = cv2.approxPolyDP(c, epsilon, True)
+        if len(approx) > 120:
+            approx = cv2.approxPolyDP(c, 0.006 * perimeter_px, True)
         raw_pts = approx.reshape(-1, 2)
 
-        # Convert to mm coordinates relative to page origin
-        points_mm = [[round(pt[0] / scale_px_per_mm, 2), round(pt[1] / scale_px_per_mm, 2)] for pt in raw_pts]
+        # Convert to mm coordinates relative to page origin (0.1 mm precision keeps BSON compact)
+        points_mm = [[round(pt[0] / scale_px_per_mm, 1), round(pt[1] / scale_px_per_mm, 1)] for pt in raw_pts]
 
         # Centered local coordinates (origin at top-left of piece bounding box)
         local_points_mm = [
-            [round((pt[0] - bx) / scale_px_per_mm, 2), round((pt[1] - by) / scale_px_per_mm, 2)]
+            [round((pt[0] - bx) / scale_px_per_mm, 1), round((pt[1] - by) / scale_px_per_mm, 1)]
             for pt in raw_pts
         ]
 

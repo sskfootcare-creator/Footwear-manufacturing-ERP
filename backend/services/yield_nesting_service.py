@@ -1112,7 +1112,92 @@ def simulate_nesting(
     base_res["component_breakdown"] = component_breakdown
     base_res["material_breakdown"] = material_breakdowns
     base_res["sandwich_summary"] = sandwich_summary
-    return base_res
+    return _compact_yield_result(base_res)
+
+
+def _compact_nesting_preview(prev: Any) -> Any:
+    """Deduplicate identical SVG path strings inside `placed_items` via `svg_paths` lookup table.
+    Prevents multi-megabyte BSON inflation (>16 MB MongoDB limit) when rendering hundreds of nested pieces.
+    """
+    if not isinstance(prev, dict):
+        return prev
+    placed = prev.get("placed_items")
+    if not isinstance(placed, list) or not placed:
+        return prev
+
+    svg_paths: Dict[str, str] = dict(prev.get("svg_paths") or {})
+    path_to_ref: Dict[str, str] = {v: k for k, v in svg_paths.items()}
+    compact_items: List[Dict[str, Any]] = []
+    next_idx = len(svg_paths)
+
+    for raw_item in placed:
+        if not isinstance(raw_item, dict):
+            compact_items.append(raw_item)
+            continue
+        item = dict(raw_item)
+        # Strip redundant per-instance metadata & duplicate SVG text
+        item.pop("material_id", None)
+        item.pop("material_name", None)
+        svg_str = item.pop("svg_path", None) or item.pop("svg_polygon", None) or ""
+        item.pop("svg_polygon", None)
+        if svg_str:
+            ref = path_to_ref.get(svg_str)
+            if ref is None:
+                ref = f"p{next_idx}"
+                next_idx += 1
+                path_to_ref[svg_str] = ref
+                svg_paths[ref] = svg_str
+            item["svg_ref"] = ref
+        compact_items.append(item)
+
+    out = dict(prev)
+    out["placed_items"] = compact_items
+    if svg_paths:
+        out["svg_paths"] = svg_paths
+    return out
+
+
+def _compact_yield_result(res: Dict[str, Any]) -> Dict[str, Any]:
+    """Compact all nested `visual_nesting_preview` blocks inside `simulate_nesting` result
+    so `db.samples` and `db.plm_patterns` stay well within MongoDB's 16 MB BSON limit."""
+    if not isinstance(res, dict):
+        return res
+    if res.get("visual_nesting_preview"):
+        res["visual_nesting_preview"] = _compact_nesting_preview(res["visual_nesting_preview"])
+
+    cns = res.get("component_nestings")
+    if isinstance(cns, list):
+        for cn in cns:
+            if isinstance(cn, dict) and cn.get("visual_nesting_preview"):
+                cn["visual_nesting_preview"] = _compact_nesting_preview(cn["visual_nesting_preview"])
+
+    cb = res.get("component_breakdown")
+    if isinstance(cb, dict):
+        has_cns = bool(cns)
+        for cv in cb.values():
+            if isinstance(cv, dict) and cv.get("visual_nesting_preview"):
+                if has_cns:
+                    # `component_nestings` already stores full visual previews for Tab 2
+                    p = cv["visual_nesting_preview"]
+                    if isinstance(p, dict):
+                        cv["visual_nesting_preview"] = {
+                            k: v for k, v in p.items() if k not in ("placed_items", "svg_paths")
+                        }
+                else:
+                    cv["visual_nesting_preview"] = _compact_nesting_preview(cv["visual_nesting_preview"])
+
+    mb = res.get("material_breakdown")
+    if isinstance(mb, list):
+        for m in mb:
+            if isinstance(m, dict) and m.get("visual_nesting_preview"):
+                # Tab 3 BOM breakdown renders traced pattern photo + piece contours, not full placed_items arrays
+                p = m["visual_nesting_preview"]
+                if isinstance(p, dict):
+                    m["visual_nesting_preview"] = {
+                        k: v for k, v in p.items() if k not in ("placed_items", "svg_paths")
+                    }
+
+    return res
 
 
 def _normalize_polygon_to_box(
