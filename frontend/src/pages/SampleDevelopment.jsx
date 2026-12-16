@@ -70,7 +70,7 @@ import {
   AlertCircle, ArrowRight, Layers, Hammer, ShieldAlert,
   ChevronRight, RefreshCw, X, Upload, Palette, Scissors,
   Tag, Clock, UserCheck, ExternalLink, SlidersHorizontal, Check, Eye,
-  ChevronLeft, Star, ImagePlus, Images, Printer, Scan, Ruler, Lock
+  ChevronLeft, Star, ImagePlus, Images, Printer, Scan, Ruler, Lock, XCircle, Archive
 } from "lucide-react";
 import PatternYieldModal from "../components/PatternYieldModal";
 
@@ -79,7 +79,7 @@ const STATUS_CONFIG = {
   in_sampling: { label: "In Sampling", badgeColor: "yellow", accent: "#F59E0B" },
   sample_ready: { label: "Sample Ready", badgeColor: "blue", accent: "#2563EB" },
   approved: { label: "Approved for Prod", badgeColor: "green", accent: "#16A34A" },
-  rejected: { label: "Rejected / Discarded", badgeColor: "red", accent: "#DC2626" },
+  rejected: { label: "Not Approved", badgeColor: "red", accent: "#DC2626" },
   transferred_to_style: { label: "Style Master Created", badgeColor: "purple", accent: "#7C3AED" },
 };
 
@@ -105,6 +105,8 @@ export default function SampleDevelopment() {
   const [detailPrintMode, setDetailPrintMode] = useState(false);
   const [patternYieldModalSample, setPatternYieldModalSample] = useState(null);
   const [approvalPromptSample, setApprovalPromptSample] = useState(null);
+  const [rejectPromptSample, setRejectPromptSample] = useState(null);
+  const [rejectionReasonInput, setRejectionReasonInput] = useState("");
 
   // Status transition state
   const [statusUpdateLoading, setStatusUpdateLoading] = useState(false);
@@ -242,6 +244,14 @@ export default function SampleDevelopment() {
       const target = samples.find(s => (s.id || s._id) === sampleId);
       if (target) {
         setApprovalPromptSample(target);
+        return;
+      }
+    }
+    if (newStatus === "rejected" && !rejectionReason) {
+      const target = samples.find(s => (s.id || s._id) === sampleId);
+      if (target) {
+        setRejectionReasonInput("");
+        setRejectPromptSample(target);
         return;
       }
     }
@@ -637,6 +647,70 @@ export default function SampleDevelopment() {
           </div>
         </div>
       )}
+
+      {/* Not Approved & Archive Modal */}
+      {rejectPromptSample && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" data-testid="not-approved-modal">
+          <div className="bg-white border-2 border-slate-900 shadow-ind max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 bg-red-100 border border-red-300 text-red-700 shrink-0">
+                <XCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">
+                  Mark Sample Not Approved
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  <strong>{rejectPromptSample.temp_code}</strong> ({rejectPromptSample.sample_name}) will be marked <strong>Not Approved</strong> and moved to <strong>Archives</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-600 mb-1">
+                Reason (Optional)
+              </label>
+              <input
+                type="text"
+                value={rejectionReasonInput}
+                onChange={(e) => setRejectionReasonInput(e.target.value)}
+                placeholder="e.g. Buyer feedback, fit issue, costing too high..."
+                className="w-full border-2 border-slate-300 px-3 py-2 text-xs focus:border-red-600 focus:outline-none"
+                data-testid="not-approved-reason-input"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectPromptSample(null);
+                  setRejectionReasonInput("");
+                }}
+                className="px-3 py-2 text-xs font-bold uppercase text-slate-500 hover:text-slate-900"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={statusUpdateLoading}
+                onClick={async () => {
+                  const s = rejectPromptSample;
+                  const reason = rejectionReasonInput.trim() || "Not approved during sample review";
+                  await executeStatusChange(s.id || s._id, "rejected", reason);
+                  setRejectPromptSample(null);
+                  setRejectionReasonInput("");
+                }}
+                data-testid="confirm-not-approved-btn"
+                className="bg-red-700 hover:bg-red-800 text-white font-bold uppercase tracking-wider text-xs py-2 px-4 border-2 border-red-700 flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Not Approved &amp; Move to Archives</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -800,6 +874,12 @@ function SampleCard({ sample, onOpenPhotos, onOpenEdit, onOpenTransfer, onOpenDe
             <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 bg-purple-50 border border-purple-300 text-purple-800 text-[11px] font-mono font-bold uppercase">
               <span>ERP Style:</span>
               <span className="underline font-black">{sample.transferred_style_code}</span>
+            </div>
+          )}
+
+          {sample.status === "rejected" && sample.rejection_reason && (
+            <div className="mt-1.5 px-2 py-1 bg-red-50 border border-red-200 text-red-800 text-[11px] font-mono" data-testid={`not-approved-reason-${sid}`}>
+              <strong>Not Approved:</strong> {sample.rejection_reason}
             </div>
           )}
 
@@ -986,7 +1066,7 @@ function SampleCard({ sample, onOpenPhotos, onOpenEdit, onOpenTransfer, onOpenDe
             </div>
 
             {sample.status !== "transferred_to_style" && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 flex-wrap justify-end">
                 {sample.status === "draft" && (
                   <button
                     onClick={() => onStatusChange(sid, "in_sampling")}
@@ -1007,8 +1087,30 @@ function SampleCard({ sample, onOpenPhotos, onOpenEdit, onOpenTransfer, onOpenDe
                   <button
                     onClick={() => onStatusChange(sid, "approved")}
                     className="px-2 py-0.5 border border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-[10px] font-bold uppercase tracking-wider transition"
+                    data-testid={`approve-sample-${sid}`}
                   >
                     Approve
+                  </button>
+                )}
+                {sample.status !== "rejected" && (
+                  <button
+                    onClick={() => onStatusChange(sid, "rejected")}
+                    className="px-2 py-0.5 border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 text-[10px] font-bold uppercase tracking-wider transition inline-flex items-center gap-1"
+                    data-testid={`not-approved-sample-${sid}`}
+                    title="Mark as Not Approved and move to Archives"
+                  >
+                    <XCircle className="w-3 h-3" />
+                    Not Approved
+                  </button>
+                )}
+                {sample.status === "rejected" && (
+                  <button
+                    onClick={() => onStatusChange(sid, "sample_ready")}
+                    className="px-2 py-0.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-[10px] font-bold uppercase tracking-wider transition"
+                    data-testid={`restore-sample-${sid}`}
+                    title="Restore from Archives to Sample Ready"
+                  >
+                    Restore
                   </button>
                 )}
                 <button

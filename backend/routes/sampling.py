@@ -66,7 +66,7 @@ STATUS_TIMELINE_LABELS = {
     "in_sampling": "Moved to Sampling Floor",
     "sample_ready": "Sample Ready for Review",
     "approved": "Approved for Production",
-    "rejected": "Rejected / Archived",
+    "rejected": "Not Approved / Archived",
     "transferred_to_style": "Transferred to Style Master",
 }
 
@@ -799,7 +799,7 @@ async def update_sample_status(
         "updated_at": now_iso(),
     }
     if status == "rejected":
-        update_data["rejection_reason"] = rejection_reason or "Sample rejected during review"
+        update_data["rejection_reason"] = rejection_reason or "Not approved — moved to archives"
 
     timeline_ev = _make_timeline_event(
         status=status,
