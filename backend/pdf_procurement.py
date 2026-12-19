@@ -13,6 +13,35 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+from pdf_image import load_image_for_pdf
+
+
+def _framed_style_image(img_source: Any, box_mm: float = 28.0, show_placeholder: bool = False):
+    """Load and frame a style picture for the Material Requirement Sheet; returns None if missing and placeholder disabled."""
+    raw_img = load_image_for_pdf(img_source, max_h_mm=box_mm - 2, max_w_mm=box_mm - 2) if img_source else None
+    if raw_img is None:
+        if not show_placeholder:
+            return None
+        content = Paragraph(
+            "No Img",
+            ParagraphStyle("mr_ni", fontName="Helvetica", fontSize=6, alignment=1, textColor=colors.HexColor("#94A3B8")),
+        )
+        bg = LIGHT
+    else:
+        content = raw_img
+        bg = colors.white
+    t = Table([[content]], colWidths=[box_mm * mm], rowHeights=[box_mm * mm])
+    t.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.7, LINE),
+        ("BACKGROUND", (0, 0), (-1, -1), bg),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    return t
 
 
 BLACK = colors.black
@@ -133,13 +162,21 @@ def generate_material_requirement_sheet(
         })
 
     po_num = po_number or f"PO-{style.get('code', 'STYLE')}"
-    jobs_summary = [{
+    style_img = {
+        k: style.get(k)
+        for k in ("image_url", "image_display_url", "image_thumbnail_url", "url")
+        if style.get(k)
+    }
+    js_entry = {
         "po_number": po_num,
         "style_code": style.get("code", ""),
         "color": color or "",
         "total_pairs": pairs,
         "sizes_text": str(style.get("base_size", "")),
-    }]
+    }
+    if style_img:
+        js_entry["style_image"] = style_img
+    jobs_summary = [js_entry]
     label = scope_label or f"{style.get('code', 'Style')} ({color or 'Base'})"
     return build_material_requirement(label, jobs_summary, material_lines, notes)
 
@@ -325,6 +362,27 @@ def build_material_requirement(
     }))
     v_count_txt = f" ({len(unique_vendors)} vendor{'s' if len(unique_vendors) != 1 else ''})" if unique_vendors else ""
 
+    # Check style image sources attached to jobs_summary
+    style_img_by_code = {}
+    for j in jobs_summary:
+        if not isinstance(j, dict):
+            continue
+        sc = str(j.get("style_code") or "").strip()
+        si = j.get("style_image") or j.get("image_url") or j.get("image_display_url") or j.get("image_thumbnail_url")
+        if sc and si and sc not in style_img_by_code:
+            style_img_by_code[sc] = si
+    distinct_styles = {str(j.get("style_code") or "").strip() for j in jobs_summary if isinstance(j, dict) and j.get("style_code")}
+    has_any_image = bool(style_img_by_code)
+    show_header_photo = has_any_image and len(distinct_styles) <= 1
+    show_row_photos = has_any_image and len(distinct_styles) > 1
+
+    header_photo_box = None
+    if show_header_photo:
+        only_img_src = next(iter(style_img_by_code.values()))
+        header_photo_box = _framed_style_image(only_img_src, box_mm=28.0, show_placeholder=False)
+        if header_photo_box is None:
+            show_header_photo = False
+
     meta_data = [
         [Paragraph("<b>Scope :</b>", label), Paragraph(_esc(scope_label), para),
          Paragraph("<b>Date :</b>", label), Paragraph(datetime.now().strftime("%d/%m/%Y"), para)],
@@ -332,30 +390,69 @@ def build_material_requirement(
          Paragraph(f"{sum(j.get('total_pairs', 0) for j in jobs_summary):,}", para),
          Paragraph("<b>Materials :</b>", label), Paragraph(f"{len(material_lines)} items{_esc(v_count_txt)}", para)],
     ]
-    meta_t = Table(meta_data, colWidths=[24 * mm, 71 * mm, 24 * mm, 71 * mm])
-    meta_t.setStyle(TableStyle([
-        ("BOX", (0, 0), (-1, -1), 0.6, LINE),
-        ("GRID", (0, 0), (-1, -1), 0.4, LINE),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("BACKGROUND", (0, 0), (0, -1), LIGHT),
-        ("BACKGROUND", (2, 0), (2, -1), LIGHT),
-    ]))
+    if show_header_photo and header_photo_box is not None:
+        meta_inner = Table(meta_data, colWidths=[22 * mm, 57 * mm, 22 * mm, 57 * mm])
+        meta_inner.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.6, LINE),
+            ("GRID", (0, 0), (-1, -1), 0.4, LINE),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5.0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5.0),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("BACKGROUND", (0, 0), (0, -1), LIGHT),
+            ("BACKGROUND", (2, 0), (2, -1), LIGHT),
+        ]))
+        meta_t = Table([[meta_inner, header_photo_box]], colWidths=[160 * mm, 30 * mm])
+        meta_t.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+    else:
+        meta_t = Table(meta_data, colWidths=[24 * mm, 71 * mm, 24 * mm, 71 * mm])
+        meta_t.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.6, LINE),
+            ("GRID", (0, 0), (-1, -1), 0.4, LINE),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("BACKGROUND", (0, 0), (0, -1), LIGHT),
+            ("BACKGROUND", (2, 0), (2, -1), LIGHT),
+        ]))
 
     # Jobs included
-    jobs_rows = [["#", "PO Number", "Style", "Color", "Pairs", "Sizes"]]
-    for i, j in enumerate(jobs_summary, 1):
-        jobs_rows.append([
-            Paragraph(str(i), ParagraphStyle("j_i", fontName="Helvetica", fontSize=8, alignment=1, textColor=colors.HexColor("#475569"))),
-            Paragraph(_esc(j.get("po_number", "")), ParagraphStyle("j_po", fontName="Helvetica-Bold", fontSize=8, textColor=colors.HexColor("#0F172A"))),
-            Paragraph(_esc(j.get("style_code", "")), ParagraphStyle("j_st", fontName="Helvetica-Bold", fontSize=8, textColor=ACCENT)),
-            Paragraph(_esc(j.get("color", "")), ParagraphStyle("j_col", fontName="Helvetica", fontSize=8, textColor=colors.HexColor("#0F172A"))),
-            Paragraph(f"{j.get('total_pairs', 0):,}", ParagraphStyle("j_p", fontName="Helvetica-Bold", fontSize=8, alignment=2, textColor=colors.HexColor("#0F172A"))),
-            Paragraph(_esc(j.get("sizes_text", "")), ParagraphStyle("j_sz", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
-        ])
-    jobs_t = Table(jobs_rows, colWidths=[8 * mm, 32 * mm, 35 * mm, 28 * mm, 22 * mm, 65 * mm])
+    if show_row_photos:
+        jobs_rows = [["#", "Photo", "PO Number", "Style", "Color", "Pairs", "Sizes"]]
+        for i, j in enumerate(jobs_summary, 1):
+            sc = str(j.get("style_code") or "").strip()
+            img_src = j.get("style_image") or j.get("image_url") or j.get("image_display_url") or j.get("image_thumbnail_url") or style_img_by_code.get(sc)
+            photo_cell = _framed_style_image(img_src, box_mm=16.0, show_placeholder=True)
+            jobs_rows.append([
+                Paragraph(str(i), ParagraphStyle("j_i", fontName="Helvetica", fontSize=8, alignment=1, textColor=colors.HexColor("#475569"))),
+                photo_cell,
+                Paragraph(_esc(j.get("po_number", "")), ParagraphStyle("j_po", fontName="Helvetica-Bold", fontSize=8, textColor=colors.HexColor("#0F172A"))),
+                Paragraph(_esc(j.get("style_code", "")), ParagraphStyle("j_st", fontName="Helvetica-Bold", fontSize=8, textColor=ACCENT)),
+                Paragraph(_esc(j.get("color", "")), ParagraphStyle("j_col", fontName="Helvetica", fontSize=8, textColor=colors.HexColor("#0F172A"))),
+                Paragraph(f"{j.get('total_pairs', 0):,}", ParagraphStyle("j_p", fontName="Helvetica-Bold", fontSize=8, alignment=2, textColor=colors.HexColor("#0F172A"))),
+                Paragraph(_esc(j.get("sizes_text", "")), ParagraphStyle("j_sz", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
+            ])
+        jobs_t = Table(jobs_rows, colWidths=[8 * mm, 19 * mm, 29 * mm, 32 * mm, 25 * mm, 19 * mm, 58 * mm])
+    else:
+        jobs_rows = [["#", "PO Number", "Style", "Color", "Pairs", "Sizes"]]
+        for i, j in enumerate(jobs_summary, 1):
+            jobs_rows.append([
+                Paragraph(str(i), ParagraphStyle("j_i", fontName="Helvetica", fontSize=8, alignment=1, textColor=colors.HexColor("#475569"))),
+                Paragraph(_esc(j.get("po_number", "")), ParagraphStyle("j_po", fontName="Helvetica-Bold", fontSize=8, textColor=colors.HexColor("#0F172A"))),
+                Paragraph(_esc(j.get("style_code", "")), ParagraphStyle("j_st", fontName="Helvetica-Bold", fontSize=8, textColor=ACCENT)),
+                Paragraph(_esc(j.get("color", "")), ParagraphStyle("j_col", fontName="Helvetica", fontSize=8, textColor=colors.HexColor("#0F172A"))),
+                Paragraph(f"{j.get('total_pairs', 0):,}", ParagraphStyle("j_p", fontName="Helvetica-Bold", fontSize=8, alignment=2, textColor=colors.HexColor("#0F172A"))),
+                Paragraph(_esc(j.get("sizes_text", "")), ParagraphStyle("j_sz", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
+            ])
+        jobs_t = Table(jobs_rows, colWidths=[8 * mm, 32 * mm, 35 * mm, 28 * mm, 22 * mm, 65 * mm])
     jobs_t.setStyle(TableStyle([
         ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#CBD5E1")),
         ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),

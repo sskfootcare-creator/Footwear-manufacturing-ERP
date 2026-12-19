@@ -508,11 +508,20 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
             summary_agg[key]["_sizes"].append(sz)
     summary_out = []
     for v in summary_agg.values():
-        summary_out.append({
+        entry = {
             "po_number": v["po_number"], "style_code": v["style_code"], "color": v["color"],
             "total_pairs": v["total_pairs"],
             "sizes_text": ", ".join(sorted(v["_sizes"], key=lambda x: (float(x) if x.replace('.', '', 1).isdigit() else 999))),
-        })
+        }
+        st_doc = style_map.get(v["style_code"]) or {}
+        style_img = {
+            k: st_doc.get(k)
+            for k in ("image_url", "image_display_url", "image_thumbnail_url", "url")
+            if st_doc.get(k)
+        }
+        if style_img:
+            entry["style_image"] = style_img
+        summary_out.append(entry)
     return {"jobs": summary_out, "materials": material_lines, "by_color": by_color}
 
 
