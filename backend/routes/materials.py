@@ -329,16 +329,24 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
     color_requirements = defaultdict(dict)
     color_pairs = defaultdict(int)
     jobs_summary = []
+    def _safe_float(val, default=0.0):
+        try:
+            if val is None or val == "":
+                return default
+            return float(val)
+        except (TypeError, ValueError):
+            return default
+
     for j in jobs:
         st = style_map.get(j.get("style_code"))
-        pairs = j.get("quantity", 0)
+        pairs = _safe_float(j.get("quantity"), 0.0)
         job_color = (j.get("color") or "").strip() or "Standard"
-        color_pairs[job_color] += pairs
+        color_pairs[job_color] += int(pairs) if pairs == int(pairs) else pairs
         jobs_summary.append({
             "po_number": j.get("po_number"),
             "style_code": j.get("style_code"),
             "color": j.get("color"),
-            "total_pairs": pairs,
+            "total_pairs": int(pairs) if pairs == int(pairs) else pairs,
             "sizes_text": f"Size {j.get('size','')}",
         })
         if not st or not pairs:
@@ -347,12 +355,12 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
         for b_item in effective_bom:
             b = b_item.model_dump() if hasattr(b_item, "model_dump") else (b_item if isinstance(b_item, dict) else dict(b_item))
             mid = b.get("material_id") or b.get("material_code")
-            code = b.get("material_code") or ""
-            name = b.get("material_name") or ""
-            unit = b.get("unit") or ""
+            code = str(b.get("material_code") or "")
+            name = str(b.get("material_name") or "")
+            unit = str(b.get("unit") or "")
             mid_val = str(mid or "").strip()
-            code_val = str(code or "").strip().lower()
-            name_val = str(name or "").strip().lower()
+            code_val = code.strip().lower()
+            name_val = name.strip().lower()
             mat_info = (
                 mat_by_id.get(mid_val)
                 or mat_by_code.get(code_val)
@@ -360,21 +368,21 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
                 or mat_by_name.get(name_val)
                 or {}
             )
-            raw_yld = b.get("yield_per_unit")
-            def_yld = b.get("default_yield_per_unit") or mat_info.get("default_yield_per_unit")
-            if raw_yld is not None and float(raw_yld) > 0:
-                yld = float(raw_yld)
-            elif def_yld is not None and float(def_yld) > 0:
-                yld = float(def_yld)
+            raw_yld = _safe_float(b.get("yield_per_unit"), 0.0)
+            def_yld = _safe_float(b.get("default_yield_per_unit") or mat_info.get("default_yield_per_unit"), 0.0)
+            if raw_yld > 0:
+                yld = raw_yld
+            elif def_yld > 0:
+                yld = def_yld
             else:
                 yld = 1.0
-            qty = float(b.get("quantity", 0))
-            waste = float(b.get("waste_pct", 0) or 0)
-            rate = float(b.get("rate") or mat_info.get("cost_per_unit") or mat_info.get("rate") or mat_info.get("purchase_rate") or 0)
+            qty = _safe_float(b.get("quantity"), 0.0)
+            waste = _safe_float(b.get("waste_pct"), 0.0)
+            rate = _safe_float(b.get("rate") or mat_info.get("cost_per_unit") or mat_info.get("rate") or mat_info.get("purchase_rate"), 0.0)
             per_pair = (qty / yld) * (1 + waste / 100)
             total_qty = per_pair * pairs
 
-            cat = (mat_map.get(str(mid), {}).get("category") or mat_info.get("category") or b.get("section") or "other")
+            cat = str(mat_map.get(str(mid), {}).get("category") or mat_info.get("category") or b.get("section") or "other")
             is_swatch = _is_swatch_item(cat, "")
 
             raw_col = (b.get("color") or "").strip()
@@ -385,11 +393,12 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
             else:
                 color = (mat_info.get("color") or "").strip() if is_swatch else ""
 
-            key = (code or mid, color)
-            is_sole = (cat or "").strip().lower() == "sole"
+            key = (str(code or mid or ""), str(color or ""))
+            is_sole = cat.strip().lower() == "sole"
             job_size = str(j.get("size", "") or "").strip()
             real_mid = str(mat_info.get("_id") or mat_info.get("id") or mid or "")
-            cur_stk = float(mat_info.get("balance") if mat_info.get("balance") is not None else (mat_info.get("current_stock") or 0.0))
+            raw_bal = mat_info.get("balance")
+            cur_stk = _safe_float(raw_bal if raw_bal is not None else mat_info.get("current_stock"), 0.0)
             pref_vid = str(mat_info.get("preferred_vendor_id") or "")
             pref_vname = vendor_map.get(pref_vid, mat_info.get("preferred_vendor_name") or "")
 
@@ -464,7 +473,7 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
                 sorted_breakdown[sz] = int(val) if val == int(val) else val
             v["size_breakdown"] = sorted_breakdown
         material_lines.append(v)
-    material_lines.sort(key=lambda m: (m["category"], m["code"], m.get("color", "")))
+    material_lines.sort(key=lambda m: (str(m.get("category") or ""), str(m.get("code") or ""), str(m.get("color") or "")))
 
     by_color = {}
     for col, c_reqs in color_requirements.items():
@@ -480,7 +489,7 @@ async def _compute_material_requirement(job_ids: list[str], db=None) -> dict:
                     sorted_bd[sz] = int(val) if val == int(val) else val
                 v_copy["size_breakdown"] = sorted_bd
             c_mat_lines.append(v_copy)
-        c_mat_lines.sort(key=lambda m: (m["category"], m["code"], m.get("color", "")))
+        c_mat_lines.sort(key=lambda m: (str(m.get("category") or ""), str(m.get("code") or ""), str(m.get("color") or "")))
         by_color[col] = {
             "color": col,
             "total_pairs": color_pairs[col],

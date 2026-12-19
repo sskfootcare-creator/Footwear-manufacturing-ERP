@@ -380,6 +380,43 @@ const triggerDownload = (blobData, filename, mimeType = "application/vnd.openxml
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
 
+// Open PDF in a new tab when allowed; automatically fall back to file download
+// when browser popup blockers suppress window.open after an async await.
+const openOrDownloadPdf = (blobData, filename = "document.pdf") => {
+  const safeFilename = String(filename || "document.pdf").replace(/[\/\\:*?"<>|]/g, "-");
+  const blob = new Blob([blobData], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, "_blank");
+  if (!win || win.closed || typeof win.closed === "undefined") {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = safeFilename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } else {
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+};
+
+const extractBlobError = async (err, fallback = "Request failed") => {
+  try {
+    if (err?.response?.data instanceof Blob) {
+      const txt = await err.response.data.text();
+      if (txt) {
+        try {
+          const parsed = JSON.parse(txt);
+          return formatError(parsed?.detail || parsed) || fallback;
+        } catch {
+          return txt.slice(0, 200);
+        }
+      }
+    }
+  } catch {}
+  return formatError(err?.response?.data?.detail) || friendlyAxiosError(err) || fallback;
+};
+
 const formatError = (err) => {
   if (!err) return "";
   if (typeof err === "string") return err;
@@ -535,11 +572,21 @@ export default function Production() {
 
 
   const printCard = async (group, variant = "dual") => {
+    const job_ids = (group?.rows || []).map(r => r?.id).filter(Boolean);
+    if (!job_ids.length) {
+      alert("No production job rows found on this card.");
+      return;
+    }
     try {
       const res = await http.post(`/production/card.pdf?variant=${variant}`,
-        { job_ids: group.rows.map(r => r.id), variant }, { responseType: "blob" });
-      window.open(URL.createObjectURL(new Blob([res.data], { type: "application/pdf" })), "_blank");
-    } catch (e) { alert("Print failed: " + (e.response?.data?.detail || e.message)); }
+        { job_ids, variant }, { responseType: "blob" });
+      openOrDownloadPdf(
+        res.data,
+        `ProductionCard-${group.po_number || "po"}-${group.style_code || "style"}-${group.color || "color"}.pdf`
+      );
+    } catch (e) {
+      alert("Print failed: " + await extractBlobError(e, e.message));
+    }
   };
 
   // Open packing list modal for a single group OR a merged set of jobs.
@@ -868,9 +915,9 @@ export default function Production() {
     // 3. Fallback: if no dispatch record is found, call /invoices/job
     try {
       const res = await http.post("/invoices/job", { po_id: group.po_id, job_ids: jobIds }, { responseType: "blob" });
-      window.open(URL.createObjectURL(new Blob([res.data], { type: "application/pdf" })), "_blank");
+      openOrDownloadPdf(res.data, `Invoice-${group.po_number || "po"}-${group.style_code || "style"}.pdf`);
       await load();
-    } catch (e) { alert("Invoice failed: " + (e.response?.data?.detail || e.message)); }
+    } catch (e) { alert("Invoice failed: " + await extractBlobError(e, e.message)); }
   };
   const downloadMergedInvoice = async () => {
     const groups = Object.values(selected); if (!groups.length) return;
@@ -887,10 +934,10 @@ export default function Production() {
     try {
       setMerging(true);
       const res = await http.post("/invoices/merged", { entries: Object.values(byPo) }, { responseType: "blob" });
-      window.open(URL.createObjectURL(new Blob([res.data], { type: "application/pdf" })), "_blank");
+      openOrDownloadPdf(res.data, `MergedInvoice-${firstPo || "po"}.pdf`);
       setSelected({});
       await load();
-    } catch (e) { alert("Merged failed: " + (e.response?.data?.detail || e.message)); }
+    } catch (e) { alert("Merged failed: " + await extractBlobError(e, e.message)); }
     finally { setMerging(false); }
   };
 
@@ -972,8 +1019,11 @@ export default function Production() {
     const next = { ...s }; if (next[group.key]) delete next[group.key]; else next[group.key] = group; return next;
   });
   const downloadMaterialRequirement = async (groups, label, splitByColor = true) => {
-    const job_ids = [];
-    groups.forEach(g => g.rows.forEach(r => job_ids.push(r.id)));
+    const job_ids = (groups || []).flatMap(g => (g?.rows || []).map(r => r?.id).filter(Boolean));
+    if (!job_ids.length) {
+      alert("No job rows selected for Material Requirement.");
+      return false;
+    }
     const isMerged = groups.length > 1;
     try {
       const res = await http.post("/procurement/requirement.pdf",
@@ -984,8 +1034,15 @@ export default function Production() {
           is_merged: isMerged,
         },
         { responseType: "blob" });
-      window.open(URL.createObjectURL(new Blob([res.data], { type: "application/pdf" })), "_blank");
-    } catch (e) { alert("Material requirement failed: " + friendlyAxiosError(e)); }
+      const fname = isMerged
+        ? `MaterialRequirement-Combined-${groups.length}cards.pdf`
+        : `MaterialRequirement-${(groups[0]?.style_code || "style")}-${(groups[0]?.color || "color")}${splitByColor ? "-ByColor" : ""}.pdf`;
+      openOrDownloadPdf(res.data, fname);
+      return true;
+    } catch (e) {
+      alert("Material requirement failed: " + await extractBlobError(e, e.message));
+      return false;
+    }
   };
 
   const checkShortage = async (groups) => {
@@ -1070,7 +1127,7 @@ export default function Production() {
         subtitle="Manufacturing / Kanban"
         testId="production-header"
         action={
-          <div className="flex gap-2 items-center">
+          <div className="flex gap-2 items-center flex-wrap justify-end">
             {/* Board Mode Switcher */}
             <div className="inline-flex rounded border border-slate-300 p-0.5 bg-slate-100 mr-1 shadow-xs">
               <button
@@ -1114,7 +1171,7 @@ export default function Production() {
             </button>
             {procSelectedCount > 0 && (
               <>
-                <BtnPrimary onClick={() => { downloadMaterialRequirement(Object.values(procSelected), `${procSelectedCount} procurement cards`, false); setProcSelected({}); }} data-testid="merged-mr-btn" className="px-3 sm:px-4 flex items-center gap-1">
+                <BtnPrimary onClick={async () => { const ok = await downloadMaterialRequirement(Object.values(procSelected), `${procSelectedCount} procurement cards`, false); if (ok) setProcSelected({}); }} data-testid="merged-mr-btn" className="px-3 sm:px-4 flex items-center gap-1">
                   <ClipboardList className="w-3.5 h-3.5 inline" />
                   <span className="hidden sm:inline">Material Requirement ({procSelectedCount})</span>
                   <span className="inline sm:hidden">({procSelectedCount})</span>

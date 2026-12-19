@@ -1,6 +1,11 @@
 """PDF: Printable Production Card (A4 — fits inside 190mm usable width)."""
 import io
+from html import escape as _xml_escape
 from datetime import datetime
+
+
+def _esc(val) -> str:
+    return _xml_escape(str(val if val is not None else ""), quote=False)
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -125,14 +130,14 @@ def _build_card_elements(job_group: dict, style: dict | None, with_rates: bool =
 
     h_style_fs = (9 if compact else 13) if len(style_display) > 18 else (10.5 if compact else 16)
     h_style_lead = h_style_fs + 2
-    h_style_p = Paragraph(f"<b>{style_display}</b>", ParagraphStyle("hst_dyn", fontName="Helvetica-Bold", fontSize=h_style_fs, leading=h_style_lead, textColor=BLACK))
+    h_style_p = Paragraph(f"<b>{_esc(style_display)}</b>", ParagraphStyle("hst_dyn", fontName="Helvetica-Bold", fontSize=h_style_fs, leading=h_style_lead, textColor=BLACK))
 
     info_rows = [
-        [Paragraph("PO NUMBER", S["lab"]), Paragraph(job_group.get("po_number", "—") or "—", S["valb"])],
-        [Paragraph("CLIENT", S["lab"]), Paragraph(job_group.get("client_name", "—") or "—", S["val"])],
+        [Paragraph("PO NUMBER", S["lab"]), Paragraph(_esc(job_group.get("po_number", "—") or "—"), S["valb"])],
+        [Paragraph("CLIENT", S["lab"]), Paragraph(_esc(job_group.get("client_name", "—") or "—"), S["val"])],
         [Paragraph("STYLE", S["lab"]), h_style_p],
-        [Paragraph("ARTICLE", S["lab"]), Paragraph((style or {}).get("name", "") or job_group.get("description", "—") or "—", S["val"])],
-        [Paragraph("DELIVERY", S["lab"]), Paragraph(job_group.get("delivery_date", "—") or "—", S["valb"])],
+        [Paragraph("ARTICLE", S["lab"]), Paragraph(_esc((style or {}).get("name", "") or job_group.get("description", "—") or "—"), S["val"])],
+        [Paragraph("DELIVERY", S["lab"]), Paragraph(_esc(job_group.get("delivery_date", "—") or "—"), S["valb"])],
     ]
     info_col1 = 18 if compact else 24
     info_col2 = 104 if compact else 73
@@ -154,7 +159,7 @@ def _build_card_elements(job_group: dict, style: dict | None, with_rates: bool =
 
     color_qty = Table([
         [Paragraph("COLOR", S["lab"])],
-        [Paragraph(job_group.get("color", "—") or "—", S["huge_color"])],
+        [Paragraph(_esc(job_group.get("color", "—") or "—"), S["huge_color"])],
         [Spacer(1, 1 if compact else 4)],
         [Paragraph("TOTAL PAIRS", S["lab"])],
         [Paragraph(str(total_qty), S["huge_qty"])],

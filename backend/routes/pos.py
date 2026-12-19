@@ -5991,8 +5991,8 @@ async def production_card_pdf(payload: dict, request: Request, variant: str = Qu
         if sz in seen:
             continue
         seen.add(sz)
-        sizes.append({"size": sz, "quantity": j.get("quantity", 0)})
-    total_qty = sum(j.get("quantity", 0) for j in jobs)
+        sizes.append({"size": sz, "quantity": j.get("quantity") or 0})
+    total_qty = sum((j.get("quantity") or 0) for j in jobs)
     comp = {
         "upper_done": all((j.get("components") or {}).get("upper_done") for j in jobs),
         "bottom_done": all((j.get("components") or {}).get("bottom_done") for j in jobs),
@@ -6064,9 +6064,11 @@ async def production_card_pdf(payload: dict, request: Request, variant: str = Qu
         pdf_bytes = build_production_card_dual_a4(group, style_d)
     else:
         pdf_bytes = build_production_card(group, style_d)
+    import re as _re
+    safe_fn = _re.sub(r"[^A-Za-z0-9._-]+", "-", f"card-{group['po_number']}-{group['style_code']}-{group['color']}").strip("-")
     return StreamingResponse(
         BytesIO(pdf_bytes), media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="card-{group["po_number"]}-{group["style_code"]}-{group["color"]}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="{safe_fn or "production-card"}.pdf"'},
     )
 
 

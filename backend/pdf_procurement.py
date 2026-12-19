@@ -1,8 +1,13 @@
 """PDF: Material Requirement Sheet (procurement)."""
 import re
+from html import escape as _xml_escape
 from io import BytesIO
 from datetime import datetime
 from typing import Optional, Any
+
+
+def _esc(val: Any) -> str:
+    return _xml_escape(str(val if val is not None else ""), quote=False)
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -59,7 +64,7 @@ def _make_swatch_box(color_text: str = ""):
     clean_color = (color_text or "").strip()
     if clean_color:
         color_p = Paragraph(
-            clean_color,
+            _esc(clean_color),
             ParagraphStyle(
                 "swatch_color",
                 fontName="Helvetica-Bold",
@@ -153,31 +158,31 @@ def _build_materials_table_flowable(material_lines_sorted, header_bg=HEAD_BG, to
         mat_name = m.get("name", "") or m.get("code", "")
         size_bd = m.get("size_breakdown")
         if cat == "sole" and size_bd:
-            bd_parts = [f"{sz}:{_fmt(qty)}" for sz, qty in size_bd.items()]
+            bd_parts = [f"{_esc(sz)}:{_fmt(qty)}" for sz, qty in size_bd.items()]
             bd_text = "  ".join(bd_parts)
             mat_cell = [
-                Paragraph(mat_name, ParagraphStyle("mat_n", fontName="Helvetica-Bold", fontSize=7.5, leading=9.5, textColor=BLACK)),
+                Paragraph(_esc(mat_name), ParagraphStyle("mat_n", fontName="Helvetica-Bold", fontSize=7.5, leading=9.5, textColor=BLACK)),
                 Paragraph(f"<font color='#C27842'><b>Sizes:</b></font> <font color='#334155'>{bd_text}</font>",
                           ParagraphStyle("mat_s", fontName="Helvetica", fontSize=6.5, leading=8))
             ]
         elif color_val:
             mat_cell = [
-                Paragraph(mat_name, ParagraphStyle("mat_n", fontName="Helvetica-Bold", fontSize=7.5, leading=9.5, textColor=BLACK)),
-                Paragraph(f"<font color='#64748B'>Variant Color: </font><font color='#0F172A'><b>{color_val}</b></font>",
+                Paragraph(_esc(mat_name), ParagraphStyle("mat_n", fontName="Helvetica-Bold", fontSize=7.5, leading=9.5, textColor=BLACK)),
+                Paragraph(f"<font color='#64748B'>Variant Color: </font><font color='#0F172A'><b>{_esc(color_val)}</b></font>",
                           ParagraphStyle("mat_col", fontName="Helvetica", fontSize=6.5, leading=8))
             ]
         else:
-            mat_cell = Paragraph(mat_name, ParagraphStyle("mat_n", fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=BLACK))
+            mat_cell = Paragraph(_esc(mat_name), ParagraphStyle("mat_n", fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=BLACK))
 
         vendor_val = (m.get("preferred_vendor_name") or m.get("vendor_name") or m.get("vendor") or m.get("supplier") or "").strip()
 
         mat_rows.append([
             Paragraph(str(i), ParagraphStyle("mat_idx", fontName="Helvetica", fontSize=7.5, leading=9, alignment=1, textColor=colors.HexColor("#475569"))),
-            Paragraph(m.get("code", ""), ParagraphStyle("mat_c", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=colors.HexColor("#0F172A"))),
+            Paragraph(_esc(m.get("code", "")), ParagraphStyle("mat_c", fontName="Helvetica-Bold", fontSize=7.5, leading=9, textColor=colors.HexColor("#0F172A"))),
             mat_cell,
-            Paragraph(cat.capitalize(), ParagraphStyle("mat_cat", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
-            Paragraph(vendor_val or "—", ParagraphStyle("mat_vnd", fontName="Helvetica-Bold" if vendor_val else "Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#0F172A") if vendor_val else colors.HexColor("#94A3B8"))),
-            Paragraph(m.get("unit", ""), ParagraphStyle("mat_u", fontName="Helvetica", fontSize=7.5, leading=9, alignment=1, textColor=colors.HexColor("#475569"))),
+            Paragraph(_esc(cat.capitalize()), ParagraphStyle("mat_cat", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
+            Paragraph(_esc(vendor_val) if vendor_val else "—", ParagraphStyle("mat_vnd", fontName="Helvetica-Bold" if vendor_val else "Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#0F172A") if vendor_val else colors.HexColor("#94A3B8"))),
+            Paragraph(_esc(m.get("unit", "")), ParagraphStyle("mat_u", fontName="Helvetica", fontSize=7.5, leading=9, alignment=1, textColor=colors.HexColor("#475569"))),
             Paragraph(_fmt(m.get("total_qty_required", 0), 2), ParagraphStyle("mat_q", fontName="Helvetica-Bold", fontSize=8, leading=9.5, alignment=2, textColor=colors.HexColor("#0F172A"))),
             Paragraph(f"Rs.{_fmt(m.get('rate', 0), 2)}", ParagraphStyle("mat_r", fontName="Helvetica", fontSize=7.5, leading=9, alignment=2, textColor=colors.HexColor("#475569"))),
             Paragraph(f"Rs.{_fmt(m.get('total_cost', 0), 2)}", ParagraphStyle("mat_tc", fontName="Helvetica-Bold", fontSize=8, leading=9.5, alignment=2, textColor=colors.HexColor("#0F172A"))),
@@ -321,11 +326,11 @@ def build_material_requirement(
     v_count_txt = f" ({len(unique_vendors)} vendor{'s' if len(unique_vendors) != 1 else ''})" if unique_vendors else ""
 
     meta_data = [
-        [Paragraph("<b>Scope :</b>", label), Paragraph(str(scope_label), para),
+        [Paragraph("<b>Scope :</b>", label), Paragraph(_esc(scope_label), para),
          Paragraph("<b>Date :</b>", label), Paragraph(datetime.now().strftime("%d/%m/%Y"), para)],
         [Paragraph("<b>Total Pairs :</b>", label),
          Paragraph(f"{sum(j.get('total_pairs', 0) for j in jobs_summary):,}", para),
-         Paragraph("<b>Materials :</b>", label), Paragraph(f"{len(material_lines)} items{v_count_txt}", para)],
+         Paragraph("<b>Materials :</b>", label), Paragraph(f"{len(material_lines)} items{_esc(v_count_txt)}", para)],
     ]
     meta_t = Table(meta_data, colWidths=[24 * mm, 71 * mm, 24 * mm, 71 * mm])
     meta_t.setStyle(TableStyle([
@@ -344,11 +349,11 @@ def build_material_requirement(
     for i, j in enumerate(jobs_summary, 1):
         jobs_rows.append([
             Paragraph(str(i), ParagraphStyle("j_i", fontName="Helvetica", fontSize=8, alignment=1, textColor=colors.HexColor("#475569"))),
-            Paragraph(str(j.get("po_number", "")), ParagraphStyle("j_po", fontName="Helvetica-Bold", fontSize=8, textColor=colors.HexColor("#0F172A"))),
-            Paragraph(str(j.get("style_code", "")), ParagraphStyle("j_st", fontName="Helvetica-Bold", fontSize=8, textColor=ACCENT)),
-            Paragraph(str(j.get("color", "")), ParagraphStyle("j_col", fontName="Helvetica", fontSize=8, textColor=colors.HexColor("#0F172A"))),
+            Paragraph(_esc(j.get("po_number", "")), ParagraphStyle("j_po", fontName="Helvetica-Bold", fontSize=8, textColor=colors.HexColor("#0F172A"))),
+            Paragraph(_esc(j.get("style_code", "")), ParagraphStyle("j_st", fontName="Helvetica-Bold", fontSize=8, textColor=ACCENT)),
+            Paragraph(_esc(j.get("color", "")), ParagraphStyle("j_col", fontName="Helvetica", fontSize=8, textColor=colors.HexColor("#0F172A"))),
             Paragraph(f"{j.get('total_pairs', 0):,}", ParagraphStyle("j_p", fontName="Helvetica-Bold", fontSize=8, alignment=2, textColor=colors.HexColor("#0F172A"))),
-            Paragraph(str(j.get("sizes_text", "")), ParagraphStyle("j_sz", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
+            Paragraph(_esc(j.get("sizes_text", "")), ParagraphStyle("j_sz", fontName="Helvetica", fontSize=7.5, leading=9, textColor=colors.HexColor("#334155"))),
         ])
     jobs_t = Table(jobs_rows, colWidths=[8 * mm, 32 * mm, 35 * mm, 28 * mm, 22 * mm, 65 * mm])
     jobs_t.setStyle(TableStyle([
@@ -400,7 +405,7 @@ def build_material_requirement(
                 )
             )
             col_banner = Table(
-                [[Paragraph(f"<b>COLOR VARIANT: {col_name.upper()} &nbsp;·&nbsp; {col_pairs} PAIRS</b>",
+                [[Paragraph(f"<b>COLOR VARIANT: {_esc(col_name.upper())} &nbsp;·&nbsp; {col_pairs} PAIRS</b>",
                             ParagraphStyle("col_h", fontName="Helvetica-Bold", fontSize=9.5, textColor=colors.white))]],
                 colWidths=[190 * mm]
             )
@@ -444,7 +449,7 @@ def build_material_requirement(
     elements.extend([
         Spacer(1, 8),
         Paragraph("Notes:", label),
-        Paragraph(notes or "Quantities include waste % as defined in the style BOM. Yield-per-unit factored in. "
+        Paragraph(_esc(notes) if notes else "Quantities include waste % as defined in the style BOM. Yield-per-unit factored in. "
                            "Verify with supplier before placing order.", small),
         Spacer(1, 14),
         Paragraph("_______________________________<br/>Procurement Officer",
