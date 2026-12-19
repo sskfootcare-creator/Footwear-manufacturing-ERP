@@ -1317,7 +1317,7 @@ export default function PatternYieldModal({
         canvas_backing: sample?.upper_spec?.canvas_backing,
       };
 
-      const res = await http.post(`/samples/${sid}/calculate-yield`, payload);
+      const res = await http.post(`/samples/${sid}/calculate-yield`, payload, { timeout: 120000 });
       if (res.data?.ok) {
         setYieldSpec(res.data.yield_spec);
         if (res.data.standard_strips) setStandardStrips(res.data.standard_strips);

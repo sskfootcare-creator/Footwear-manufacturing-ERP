@@ -385,6 +385,132 @@ def simulate_nesting(
         res["expected_pieces_count"] = expected_pieces_count
         return res
 
+    # Per-call memoization cache so duplicate layer/component nestings (base, sandwich, lining, canvas, single-piece) reuse identical geometric layouts
+    _roll_memo: Dict[tuple, Dict[str, Any]] = {}
+
+    def _memo_roll_nesting(
+        pieces: List[Dict[str, Any]],
+        roll_width_inches: float,
+        roll_width_mm: float,
+        selvage_margin_mm: float,
+        kerf_mm: float,
+        waste_pct: float,
+        visual_sample_length_mm: float,
+        calculated_strips: Optional[List[Dict[str, Any]]] = None,
+        cutting_direction: str = "length_up",
+        roll_length_meters: float = 1.0,
+    ) -> Dict[str, Any]:
+        strips_sig = tuple(
+            (
+                round(float(st.get("cut_width_mm") or 0.0), 2),
+                round(float(st.get("length_mm") or 0.0), 2),
+                st.get("cut_orientation") or "along_length",
+                round(float(st.get("consumption_per_pair") or 0.0), 4),
+            )
+            for st in (calculated_strips or [])
+        )
+        pieces_sig = tuple(
+            (
+                round(float(p.get("length_mm") or p.get("raw_bbox_h_mm") or 100.0), 2),
+                round(float(p.get("width_mm") or p.get("raw_bbox_w_mm") or 50.0), 2),
+                round(float(p.get("area_sqcm") or 0.0), 2),
+                int(p.get("pieces_per_pair") or 2),
+                p.get("cutting_direction") or "inherit",
+                bool(
+                    p.get("is_straight_measurement")
+                    or str(p.get("piece_id") or "").startswith("manual_")
+                    or p.get("component_type") == "strap"
+                ),
+                tuple(
+                    (round(float(pt[0]), 2), round(float(pt[1]), 2))
+                    for pt in (p.get("local_points_mm") or [])
+                ),
+            )
+            for p in pieces
+        )
+        cache_key = (
+            pieces_sig,
+            round(float(roll_width_inches), 3),
+            round(float(roll_width_mm), 2),
+            round(float(selvage_margin_mm), 2),
+            round(float(kerf_mm), 2),
+            round(float(waste_pct), 2),
+            round(float(visual_sample_length_mm), 1),
+            cutting_direction,
+            round(float(roll_length_meters), 3),
+            strips_sig,
+        )
+        cached = _roll_memo.get(cache_key)
+        if cached is None:
+            norm_pieces = [
+                {
+                    **p,
+                    "piece_id": f"__m{idx}",
+                    "is_straight_measurement": bool(
+                        p.get("is_straight_measurement")
+                        or str(p.get("piece_id") or "").startswith("manual_")
+                    ),
+                }
+                for idx, p in enumerate(pieces)
+            ]
+            cached = _simulate_roll_nesting(
+                pieces=norm_pieces,
+                roll_width_inches=roll_width_inches,
+                roll_width_mm=roll_width_mm,
+                selvage_margin_mm=selvage_margin_mm,
+                kerf_mm=kerf_mm,
+                waste_pct=waste_pct,
+                visual_sample_length_mm=visual_sample_length_mm,
+                calculated_strips=calculated_strips,
+                cutting_direction=cutting_direction,
+                roll_length_meters=roll_length_meters,
+            )
+            _roll_memo[cache_key] = cached
+
+        # Remap cached template to caller's piece metadata & colors without mutating cached copy
+        slot_map = {}
+        for idx, p in enumerate(pieces):
+            slot_map[f"__m{idx}"] = {
+                "piece_id": p.get("piece_id") or f"p_{idx + 1}",
+                "piece_name": p.get("piece_name") or f"Piece {idx + 1}",
+                "material_id": p.get("material_id"),
+                "material_name": p.get("material_name"),
+                "color": p.get("color") or PIECE_COLORS[idx % len(PIECE_COLORS)],
+            }
+
+        res = dict(cached)
+        if "pieces_analysis" in cached and isinstance(cached["pieces_analysis"], list):
+            new_pa = []
+            for pa in cached["pieces_analysis"]:
+                meta = slot_map.get(pa.get("piece_id"))
+                if meta:
+                    new_pa.append({**pa, "piece_id": meta["piece_id"], "piece_name": meta["piece_name"], "color": meta["color"]})
+                else:
+                    new_pa.append(dict(pa))
+            res["pieces_analysis"] = new_pa
+
+        prev = cached.get("visual_nesting_preview")
+        if isinstance(prev, dict):
+            new_prev = dict(prev)
+            if isinstance(prev.get("placed_items"), list):
+                new_items = []
+                for it in prev["placed_items"]:
+                    meta = slot_map.get(it.get("piece_id"))
+                    if meta and not it.get("is_strip"):
+                        new_items.append({
+                            **it,
+                            "piece_id": meta["piece_id"],
+                            "piece_name": meta["piece_name"],
+                            "material_id": meta["material_id"],
+                            "material_name": meta["material_name"],
+                            "color": meta["color"],
+                        })
+                    else:
+                        new_items.append(dict(it))
+                new_prev["placed_items"] = new_items
+            res["visual_nesting_preview"] = new_prev
+        return res
+
     if material_type == "sheet":
         base_res = _simulate_sheet_nesting(
             pieces=pieces,
@@ -396,7 +522,7 @@ def simulate_nesting(
         )
     else:
         # Default: Roll Nesting
-        base_res = _simulate_roll_nesting(
+        base_res = _memo_roll_nesting(
             pieces=pieces,
             roll_width_inches=actual_roll_width_inches,
             roll_width_mm=actual_roll_width_mm,
@@ -571,7 +697,7 @@ def simulate_nesting(
                     cutting_direction=cutting_direction,
                 )
             else:
-                s_res = _simulate_roll_nesting(
+                s_res = _memo_roll_nesting(
                     pieces=s_pieces,
                     roll_width_inches=eff_sw_in,
                     roll_width_mm=eff_sw_mm,
@@ -695,7 +821,7 @@ def simulate_nesting(
                 cutting_direction=cutting_direction,
             )
         else:
-            mat_res = _simulate_roll_nesting(
+            mat_res = _memo_roll_nesting(
                 pieces=mat_pieces,
                 roll_width_inches=m_roll_in,
                 roll_width_mm=m_roll_mm,
@@ -760,7 +886,7 @@ def simulate_nesting(
                     cutting_direction="length_up",
                 )
             else:
-                lining_res = _simulate_roll_nesting(
+                lining_res = _memo_roll_nesting(
                     pieces=lining_pieces_nest,
                     roll_width_inches=l_roll_in,
                     roll_width_mm=l_roll_mm,
@@ -829,7 +955,7 @@ def simulate_nesting(
                     cutting_direction="length_up",
                 )
             else:
-                canvas_res = _simulate_roll_nesting(
+                canvas_res = _memo_roll_nesting(
                     pieces=canvas_pieces_nest,
                     roll_width_inches=c_roll_in,
                     roll_width_mm=c_roll_mm,
@@ -913,7 +1039,7 @@ def simulate_nesting(
     component_nestings = []
     for p_idx, p in enumerate(pieces):
         p_dir = p.get("cutting_direction") if (p.get("cutting_direction") and p.get("cutting_direction") != "inherit") else cutting_direction
-        p_res = _simulate_roll_nesting(
+        p_res = _memo_roll_nesting(
             pieces=[p],
             roll_width_inches=actual_roll_width_inches,
             roll_width_mm=actual_roll_width_mm,
@@ -983,7 +1109,7 @@ def simulate_nesting(
     # Add Upper Lining as isolated component & individual lining piece nestings (54" Roll)
     if has_lining and lining_target_pieces:
         for lp_idx, lp in enumerate(lining_target_pieces):
-            lp_res = _simulate_roll_nesting(
+            lp_res = _memo_roll_nesting(
                 pieces=[{**lp, "color": "#10b981"}],
                 roll_width_inches=54.0,
                 roll_width_mm=54.0 * INCH_TO_MM,
@@ -1047,7 +1173,7 @@ def simulate_nesting(
     # Add Canvas Reinforcement as isolated component & individual canvas piece nestings (48" Roll)
     if has_canvas and upper_pieces:
         for cp_idx, cp in enumerate(upper_pieces):
-            cp_res = _simulate_roll_nesting(
+            cp_res = _memo_roll_nesting(
                 pieces=[{**cp, "color": "#f59e0b"}],
                 roll_width_inches=48.0,
                 roll_width_mm=48.0 * INCH_TO_MM,
@@ -1387,8 +1513,8 @@ def _vector_nfp_ga_nest(
         import pyclipper
         import numpy as np
         from shapely.geometry import Polygon
+        from shapely import polygons as shp_polygons
         from shapely.affinity import translate as shp_translate
-        from shapely.strtree import STRtree
         from shapely.validation import make_valid
     except Exception:
         return None
@@ -1466,8 +1592,12 @@ def _vector_nfp_ga_nest(
             seen_sigs.add(sig)
 
             poly_kerf = poly_simp.buffer(half_kerf, join_style=2)
-            ext_coords = list(poly_simp.exterior.coords)[:-1]
-            clip_pts = [(int(round(x * SCALE)), int(round(y * SCALE))) for x, y in ext_coords]
+            # Slightly coarser contour strictly for MinkowskiSum NFP vertex generation (10x faster)
+            poly_nfp = poly_simp.simplify(1.8, preserve_topology=True)
+            if poly_nfp.geom_type != "Polygon" or poly_nfp.is_empty:
+                poly_nfp = poly_simp
+            nfp_coords = list(poly_nfp.exterior.coords)[:-1]
+            clip_pts = [(int(round(x * SCALE)), int(round(y * SCALE))) for x, y in nfp_coords]
             # Offset by full kerf for NFP calculation
             pco = pyclipper.PyclipperOffset()
             pco.AddPath(clip_pts, pyclipper.JT_MITER, pyclipper.ET_CLOSEDPOLYGON)
@@ -1486,6 +1616,8 @@ def _vector_nfp_ga_nest(
                 "oh": oh,
                 "poly": poly_simp,
                 "poly_kerf": poly_kerf,
+                "coords": np.asarray(poly_simp.exterior.coords, dtype=np.float64),
+                "kerf_bounds": poly_kerf.bounds,
                 "clip_pts": clip_pts,
                 "clip_kerf": clip_kerf,
                 "svg_path": " ".join(svg_parts),
@@ -1519,6 +1651,7 @@ def _vector_nfp_ga_nest(
     def _decode_nfp(order_genes: List[int], orient_genes: List[int], compact: bool = False, max_items: int = 90):
         placed_polys: List[Any] = []
         placed_kerf_polys: List[Any] = []
+        placed_boxes: List[tuple] = []
         placed_meta: List[Dict[str, Any]] = []
         counts = {s["piece_id"]: 0 for s in piece_specs}
         idx = 0
@@ -1537,17 +1670,22 @@ def _vector_nfp_ga_nest(
             flip_o = next((o for o in orients if abs(o["angle"] - flip_angle) < 1e-3 and o is not pref_o), None)
             try_orients = [pref_o] + ([flip_o] if flip_o else []) + [o for o in orients if o is not pref_o and o is not flip_o]
             best_place = None
-            tree = STRtree(placed_kerf_polys) if placed_kerf_polys else None
 
             for o_idx, o in enumerate(try_orients[:max_orients_try]):
-                max_x = usable_width_mm - o["ow"]
-                max_y = usable_length_mm - o["oh"]
+                ow_c = o["ow"]
+                oh_c = o["oh"]
+                max_x = usable_width_mm - ow_c
+                max_y = usable_length_mm - oh_c
                 if max_x < 0 or max_y < 0:
                     continue
 
-                cand_seen = {(0, 0)}
-                cand_coords = [(0.0, 0.0)]
-                if placed_meta:
+                if not placed_meta:
+                    cand_coords = [(0.0, 0.0)]
+                else:
+                    # Only include (0, 0) if no placed piece box covers the origin
+                    origin_free = all(not (ow_c > bx0 and 0.0 < bx1 and oh_c > by0 and 0.0 < by1) for bx0, by0, bx1, by1 in placed_boxes)
+                    cand_seen = {(0, 0)} if origin_free else set()
+                    cand_coords = [(0.0, 0.0)] if origin_free else []
                     # Collect NFP boundary vertices from recent/skyline placed pieces (2mm dedup)
                     for pm in placed_meta[-6:]:
                         nfp_pts = _get_nfp_offsets(pm["pid"], pm["orient"], spec["piece_id"], o)
@@ -1563,22 +1701,26 @@ def _vector_nfp_ga_nest(
                 # Sort Bottom-Left: lowest (y, x)
                 cand_coords.sort(key=lambda c: (round(c[1], 1), round(c[0], 1)))
 
+                o_coords = o["coords"]
                 for cx, cy in cand_coords:
                     if cx > max_x + 1e-3 or cy > max_y + 1e-3:
                         continue
-                    shifted_poly = shp_translate(o["poly"], xoff=cx, yoff=cy)
-                    collision = False
-                    if tree is not None:
-                        hits = tree.query(shifted_poly)
-                        for h_idx in hits:
-                            if shifted_poly.intersects(placed_kerf_polys[h_idx]):
-                                collision = True
-                                break
-                    if not collision:
-                        score = (round(cy, 1), round(cx, 1), round(cy + o["oh"], 1))
-                        if best_place is None or score < best_place[0]:
-                            best_place = (score, o, cx, cy, shifted_poly)
-                        break  # First valid in sorted Bottom-Left order is optimal for this orient
+                    cx2, cy2 = cx + ow_c, cy + oh_c
+                    hit_idxs = [
+                        hi for hi, (bx0, by0, bx1, by1) in enumerate(placed_boxes)
+                        if cx2 > bx0 and cx < bx1 and cy2 > by0 and cy < by1
+                    ]
+                    shifted_poly = None
+                    if hit_idxs:
+                        shifted_poly = shp_polygons(o_coords + (cx, cy))
+                        if any(shifted_poly.intersects(placed_kerf_polys[hi]) for hi in hit_idxs):
+                            continue
+                    if shifted_poly is None:
+                        shifted_poly = shp_polygons(o_coords + (cx, cy))
+                    score = (round(cy, 1), round(cx, 1), round(cy + oh_c, 1))
+                    if best_place is None or score < best_place[0]:
+                        best_place = (score, o, cx, cy, shifted_poly)
+                    break  # First valid in sorted Bottom-Left order is optimal for this orient
 
                 if o_idx >= 1 and best_place is not None:
                     break
@@ -1591,6 +1733,8 @@ def _vector_nfp_ga_nest(
             _, co, fx, fy, fpoly = best_place
             placed_polys.append(fpoly)
             placed_kerf_polys.append(shp_translate(co["poly_kerf"], xoff=fx, yoff=fy))
+            kb0, kb1, kb2, kb3 = co["kerf_bounds"]
+            placed_boxes.append((fx + kb0, fy + kb1, fx + kb2, fy + kb3))
             placed_meta.append({
                 "spec": spec,
                 "pid": spec["piece_id"],
@@ -1603,27 +1747,40 @@ def _vector_nfp_ga_nest(
         if not placed_meta:
             return 0.0, [], counts, 1.0
 
-        # Local Compaction ("Jiggle") Pass: slide recent/tail pieces in -y and -x to close micro-gaps
+        # Local Compaction ("Jiggle") Pass: binary-halving slide in -y and -x to close micro-gaps
         if compact and len(placed_meta) > 1:
             start_cmp = max(0, len(placed_meta) - 24)
-            for i in range(start_cmp, len(placed_meta)):
+            n_placed = len(placed_meta)
+            for i in range(start_cmp, n_placed):
                 pm = placed_meta[i]
                 co = pm["orient"]
-                others = [placed_kerf_polys[j] for j in range(len(placed_meta)) if j != i]
-                otree = STRtree(others)
+                co_coords = co["coords"]
+                ow_c, oh_c = co["ow"], co["oh"]
                 for axis in ("y", "x"):
-                    step = 1.0
-                    while True:
-                        nx = pm["x"] - (step if axis == "x" else 0.0)
-                        ny = pm["y"] - (step if axis == "y" else 0.0)
-                        if nx < 0.0 or ny < 0.0:
-                            break
-                        cand_p = shp_translate(co["poly"], xoff=nx, yoff=ny)
-                        if any(cand_p.intersects(others[h]) for h in otree.query(cand_p)):
-                            break
-                        pm["x"], pm["y"] = nx, ny
-                placed_polys[i] = shp_translate(co["poly"], xoff=pm["x"], yoff=pm["y"])
+                    for step in (16.0, 8.0, 4.0, 2.0, 1.0):
+                        while True:
+                            nx = pm["x"] - (step if axis == "x" else 0.0)
+                            ny = pm["y"] - (step if axis == "y" else 0.0)
+                            if nx < 0.0 or ny < 0.0:
+                                break
+                            nx2, ny2 = nx + ow_c, ny + oh_c
+                            hit_idxs = [
+                                hi for hi in range(n_placed)
+                                if hi != i
+                                and nx2 > placed_boxes[hi][0]
+                                and nx < placed_boxes[hi][2]
+                                and ny2 > placed_boxes[hi][1]
+                                and ny < placed_boxes[hi][3]
+                            ]
+                            if hit_idxs:
+                                cand_p = shp_polygons(co_coords + (nx, ny))
+                                if any(cand_p.intersects(placed_kerf_polys[hi]) for hi in hit_idxs):
+                                    break
+                            pm["x"], pm["y"] = nx, ny
+                placed_polys[i] = shp_polygons(co_coords + (pm["x"], pm["y"]))
                 placed_kerf_polys[i] = shp_translate(co["poly_kerf"], xoff=pm["x"], yoff=pm["y"])
+                kb0, kb1, kb2, kb3 = co["kerf_bounds"]
+                placed_boxes[i] = (pm["x"] + kb0, pm["y"] + kb1, pm["x"] + kb2, pm["y"] + kb3)
 
         max_y_used = max(pm["y"] + pm["orient"]["oh"] for pm in placed_meta)
         ppm = (len(placed_meta) / max(1.0, max_y_used)) * 1000.0
@@ -1642,37 +1799,45 @@ def _vector_nfp_ga_nest(
     rng = random.Random(42)
     ga_eval_items = 12
     population = []
-    for p_i in range(ga_pop_size):
-        if p_i > 0 and time.monotonic() - t_ga_start > 1.0:
-            break
-        ord_g = list(init_order)
-        if p_i > 0 and len(piece_specs) > 1:
-            rng.shuffle(ord_g)
-        ori_g = [p_i % 2 if j % 2 == 0 else (p_i + 1) % 2 for j in range(glen)] if p_i < 2 else [rng.randrange(8) for _ in range(glen)]
-        fit, _, _, _ = _decode_nfp(ord_g, ori_g, compact=False, max_items=ga_eval_items)
-        population.append((fit, ord_g, ori_g))
-
-    for _gen in range(ga_generations):
-        if time.monotonic() - t_ga_start > 1.0:
-            break
-        population.sort(key=lambda x: x[0], reverse=True)
-        next_pop = population[:2]  # Elitism: keep top 2
-        while len(next_pop) < ga_pop_size:
-            if time.monotonic() - t_ga_start > 1.0:
+    if len(piece_specs) == 1:
+        # Single piece has no piece-order combinations; test alternating 0/180 vs uniform directly
+        for ori_pattern in ([j % 2 for j in range(glen)], [0] * glen):
+            fit, _, _, _ = _decode_nfp(init_order, ori_pattern, compact=False, max_items=ga_eval_items)
+            population.append((fit, init_order, ori_pattern))
+    else:
+        eff_pop = min(ga_pop_size, 4)
+        eff_gens = min(ga_generations, 2)
+        for p_i in range(eff_pop):
+            if p_i > 0 and time.monotonic() - t_ga_start > 0.35:
                 break
-            p1 = max(rng.sample(population, min(3, len(population))), key=lambda x: x[0])
-            p2 = max(rng.sample(population, min(3, len(population))), key=lambda x: x[0])
-            cut = rng.randrange(1, glen)
-            c_ord = p1[1][:cut] + p2[1][cut:]
-            c_ori = p1[2][:cut] + p2[2][cut:]
-            if rng.random() < 0.4:
-                c_ori[rng.randrange(glen)] = rng.randrange(8)
-            if len(piece_specs) > 1 and rng.random() < 0.4:
-                a, b = rng.sample(range(glen), 2)
-                c_ord[a], c_ord[b] = c_ord[b], c_ord[a]
-            fit, _, _, _ = _decode_nfp(c_ord, c_ori, compact=False, max_items=ga_eval_items)
-            next_pop.append((fit, c_ord, c_ori))
-        population = next_pop
+            ord_g = list(init_order)
+            if p_i > 0:
+                rng.shuffle(ord_g)
+            ori_g = [p_i % 2 if j % 2 == 0 else (p_i + 1) % 2 for j in range(glen)] if p_i < 2 else [rng.randrange(8) for _ in range(glen)]
+            fit, _, _, _ = _decode_nfp(ord_g, ori_g, compact=False, max_items=ga_eval_items)
+            population.append((fit, ord_g, ori_g))
+
+        for _gen in range(eff_gens):
+            if time.monotonic() - t_ga_start > 0.35:
+                break
+            population.sort(key=lambda x: x[0], reverse=True)
+            next_pop = population[:2]  # Elitism: keep top 2
+            while len(next_pop) < eff_pop:
+                if time.monotonic() - t_ga_start > 0.35:
+                    break
+                p1 = max(rng.sample(population, min(3, len(population))), key=lambda x: x[0])
+                p2 = max(rng.sample(population, min(3, len(population))), key=lambda x: x[0])
+                cut = rng.randrange(1, glen)
+                c_ord = p1[1][:cut] + p2[1][cut:]
+                c_ori = p1[2][:cut] + p2[2][cut:]
+                if rng.random() < 0.4:
+                    c_ori[rng.randrange(glen)] = rng.randrange(8)
+                if rng.random() < 0.4:
+                    a, b = rng.sample(range(glen), 2)
+                    c_ord[a], c_ord[b] = c_ord[b], c_ord[a]
+                fit, _, _, _ = _decode_nfp(c_ord, c_ori, compact=False, max_items=ga_eval_items)
+                next_pop.append((fit, c_ord, c_ori))
+            population = next_pop
 
     best_fit, best_ord, best_ori = max(population, key=lambda x: x[0])
     _, best_meta, best_counts, max_y_used = _decode_nfp(best_ord, best_ori, compact=True, max_items=90)
@@ -1825,10 +1990,11 @@ def _tiled_single_piece_nest(
             return xs, ors
 
         W_int = int(math.ceil(usable_width_mm)) + 2
+        W_pad = ((W_int + 63) // 64) * 64
         row_h = int(math.ceil(max(oA["oh"], oB["oh"]))) + int(math.ceil(kerf_mm)) + 4
 
         def _rasterize_row(xs_list, or_list, use_kerf: bool):
-            bmp = np.zeros((row_h, W_int), dtype=np.uint8)
+            bmp = np.zeros((row_h, W_pad), dtype=np.uint8)
             for cx, co in zip(xs_list, or_list):
                 ix = int(round(cx))
                 mk = co["mask_k"] if use_kerf else co["mask"]
@@ -1836,7 +2002,7 @@ def _tiled_single_piece_nest(
                 w_fit = min(mw, W_int - ix)
                 if w_fit > 0:
                     bmp[:mh, ix : ix + w_fit] |= mk[:, :w_fit]
-            return bmp
+            return np.packbits(bmp, axis=1, bitorder="little").view(np.uint64)
 
         def _min_dy_between(bmpA, bmpB) -> int:
             for dy_c in range(1, row_h + 1, 4):
@@ -1854,28 +2020,30 @@ def _tiled_single_piece_nest(
 
         strategy_pairs = []
         if uni_A_xs:
+            uni_Ak = _rasterize_row(uni_A_xs, uni_A_or, True)
+            uni_An = _rasterize_row(uni_A_xs, uni_A_or, False)
             for b_orient in (oB, oA):
                 for k_step in range(8):
                     x_off = dx_AA * (k_step / 8.0)
                     b_xs, b_or = _build_row_uniform(b_orient, x_off)
                     if b_xs:
-                        strategy_pairs.append((uni_A_xs, uni_A_or, b_xs, b_or))
+                        strategy_pairs.append((uni_A_xs, uni_A_or, uni_Ak, uni_An, b_xs, b_or))
         if alt_A_xs:
+            alt_Ak = _rasterize_row(alt_A_xs, alt_A_or, True)
+            alt_An = _rasterize_row(alt_A_xs, alt_A_or, False)
             alt_step = max(dx_AB, dx_BA)
             for start_a in (False, True):
                 for k_step in range(8):
                     x_off = alt_step * (k_step / 8.0)
                     b_xs, b_or = _build_row_alt(start_a, x_off)
                     if b_xs:
-                        strategy_pairs.append((alt_A_xs, alt_A_or, b_xs, b_or))
+                        strategy_pairs.append((alt_A_xs, alt_A_or, alt_Ak, alt_An, b_xs, b_or))
 
         best_local_layout = None
         best_local_ppm = -1.0
 
-        for rA_xs, rA_or, rB_xs, rB_or in strategy_pairs:
-            bmpA_k = _rasterize_row(rA_xs, rA_or, True)
+        for rA_xs, rA_or, bmpA_k, bmpA_n, rB_xs, rB_or in strategy_pairs:
             bmpB_k = _rasterize_row(rB_xs, rB_or, True)
-            bmpA_n = _rasterize_row(rA_xs, rA_or, False)
             bmpB_n = _rasterize_row(rB_xs, rB_or, False)
 
             dy_AB = _min_dy_between(bmpA_k, bmpB_n)
@@ -2497,10 +2665,14 @@ def _simulate_sheet_nesting(
     pieces: List[Dict[str, Any]],
     sheet_length_mm: float,
     sheet_width_mm: float,
-    margin_mm: float,
-    kerf_mm: float,
-    waste_pct: float,
+    margin_mm: float = 20.0,
+    kerf_mm: float = 3.0,
+    waste_pct: float = 5.0,
+    selvage_margin_mm: Optional[float] = None,
+    cutting_direction: str = "length_up",
 ) -> Dict[str, Any]:
+    if selvage_margin_mm is not None:
+        margin_mm = float(selvage_margin_mm)
     usable_l = max(100.0, sheet_length_mm - (2 * margin_mm))
     usable_w = max(100.0, sheet_width_mm - (2 * margin_mm))
     sheet_area_sqcm = round((sheet_length_mm / 10.0) * (sheet_width_mm / 10.0), 2)

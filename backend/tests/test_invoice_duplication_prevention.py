@@ -362,3 +362,111 @@ def test_deduplicate_legacy_invoices_keeps_canonical_and_voids_clones(monkeypatc
     assert env.invoices_store[str(inv_b2)].get("active") is not False
     assert env.invoices_store[str(inv_b1)]["status"] == "voided"
     assert env.invoices_store[str(inv_b1)]["active"] is False
+
+
+def test_dispatch_skips_zero_qty_unpacked_sizes(monkeypatch):
+    env = MockInvoiceDB()
+    client = _setup_mock_app(env, monkeypatch)
+
+    po_id = ObjectId()
+    j_sz3 = str(ObjectId())
+    j_sz4 = str(ObjectId())
+    j_sz3_zero = str(ObjectId())
+
+    env.pos_store[str(po_id)] = {
+        "_id": po_id,
+        "po_number": "PO-ZERO-SZ3",
+        "client_name": "TEST CLIENT",
+        "payment_terms": "30 days",
+        "cgst_rate": 6,
+        "sgst_rate": 6,
+        "igst_rate": 0,
+        "line_items": [
+            {"style_code": "SSK_00013", "color": "IVORY", "size": "3", "quantity": 12, "unit_price": 500},
+            {"style_code": "SSK_00013", "color": "IVORY", "size": "4", "quantity": 24, "unit_price": 500},
+        ],
+    }
+    env.production_jobs_store[j_sz3] = {
+        "_id": ObjectId(j_sz3),
+        "po_id": str(po_id),
+        "po_number": "PO-ZERO-SZ3",
+        "style_code": "SSK_00013",
+        "color": "IVORY",
+        "size": "3",
+        "quantity": 12,
+        "completed_qty": 0,
+        "stage": "qc_pack",
+    }
+    env.production_jobs_store[j_sz3_zero] = {
+        "_id": ObjectId(j_sz3_zero),
+        "po_id": str(po_id),
+        "po_number": "PO-ZERO-SZ3",
+        "style_code": "SSK_00013",
+        "color": "IVORY",
+        "size": "3",
+        "quantity": 0,
+        "completed_qty": 0,
+        "stage": "qc_pack",
+    }
+    env.production_jobs_store[j_sz4] = {
+        "_id": ObjectId(j_sz4),
+        "po_id": str(po_id),
+        "po_number": "PO-ZERO-SZ3",
+        "style_code": "SSK_00013",
+        "color": "IVORY",
+        "size": "4",
+        "quantity": 24,
+        "completed_qty": 24,
+        "stage": "qc_pack",
+    }
+    c4 = ObjectId()
+    env.packing_cartons_store[str(c4)] = {
+        "_id": c4,
+        "job_id": j_sz4,
+        "style_code": "SSK_00013",
+        "color": "IVORY",
+        "size": "4",
+        "qty": 24,
+        "status": "packed",
+    }
+
+    # 1. All zero dispatch quantities must return a clear 400
+    res_all_zero = client.post(
+        "/api/dispatch",
+        json={
+            "job_ids": [j_sz3, j_sz4],
+            "po_id": str(po_id),
+            "dispatch_quantities": {j_sz3: 0, j_sz4: 0},
+        },
+    )
+    assert res_all_zero.status_code == 400
+    assert "greater than 0" in res_all_zero.json()["detail"].lower()
+
+    # 2. Non-zero unpacked size still blocks dispatch
+    res_unpacked = client.post(
+        "/api/dispatch",
+        json={
+            "job_ids": [j_sz3, j_sz4],
+            "po_id": str(po_id),
+            "dispatch_quantities": {j_sz3: 12, j_sz4: 24},
+        },
+    )
+    assert res_unpacked.status_code == 400
+    assert "do not have packed cartons" in res_unpacked.json()["detail"].lower()
+    assert "Sz 3" in res_unpacked.json()["detail"]
+
+    # 3. Zero-qty Sz 3 (explicit 0 and orig_qty 0) is skipped cleanly without carton error
+    res_ok = client.post(
+        "/api/dispatch",
+        json={
+            "job_ids": [j_sz3, j_sz3_zero, j_sz4],
+            "po_id": str(po_id),
+            "idempotency_key": "zero-sz3-ok",
+            "dispatch_quantities": {j_sz3: 0, j_sz4: 24},
+        },
+    )
+    assert res_ok.status_code == 200, res_ok.text
+    assert len(env.invoices_store) == 1
+    inv = next(iter(env.invoices_store.values()))
+    assert inv["job_ids"] == [j_sz4]
+    assert env.production_jobs_store[j_sz3]["stage"] == "qc_pack"

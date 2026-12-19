@@ -4053,8 +4053,17 @@ async def _execute_dispatch_transaction(payload: DispatchCreate, u: dict, db, id
             effective_job_ids.append(jid)
             continue
 
-        orig_qty = int(orig_job.get("quantity", 0))
-        target_qty = int(dispatch_qty_map.get(jid, orig_qty)) if (jid in dispatch_qty_map) else orig_qty
+        orig_qty = int(orig_job.get("quantity", 0) or 0)
+        if jid in dispatch_qty_map:
+            raw_tq = dispatch_qty_map.get(jid)
+            target_qty = int(raw_tq) if raw_tq is not None else 0
+        else:
+            target_qty = orig_qty
+
+        # Skip zero-quantity lines (zero ordered qty or operator set Dispatch Now = 0)
+        # so they neither block dispatch for missing cartons nor get invoiced/archived.
+        if target_qty <= 0 or orig_qty <= 0:
+            continue
 
         if 0 < target_qty < orig_qty:
             # Partial dispatch: split job
@@ -4192,6 +4201,9 @@ async def _execute_dispatch_transaction(payload: DispatchCreate, u: dict, db, id
         else:
             effective_job_ids.append(jid)
 
+    if not effective_job_ids:
+        raise HTTPException(400, "No jobs have a dispatch quantity greater than 0.")
+
     # 2. Load packed cartons
     carton_docs = await db.packing_cartons.find(
         {"job_id": {"$in": effective_job_ids}, "status": "packed"}
@@ -4202,16 +4214,18 @@ async def _execute_dispatch_transaction(payload: DispatchCreate, u: dict, db, id
 
     cartons = [stringify(c) for c in carton_docs]
 
-    # Verify that all effective jobs actually have packed cartons
+    # Verify that all effective jobs with non-zero quantity actually have packed cartons
     packed_job_ids = {str(c.get("job_id")) for c in cartons if c.get("job_id")}
     missing_jobs = [jid for jid in effective_job_ids if jid not in packed_job_ids]
     if missing_jobs:
         unpacked_docs = await db.production_jobs.find({"_id": {"$in": [oid(j) for j in missing_jobs]}}).to_list(100)
-        unpacked_labels = [f"{j.get('style_code')} ({j.get('color')} Sz {j.get('size')})" for j in unpacked_docs]
-        raise HTTPException(
-            400,
-            f"Some selected jobs do not have packed cartons. Please pack cartons before dispatching: {', '.join(unpacked_labels[:5])}"
-        )
+        unpacked_docs = [j for j in unpacked_docs if int(j.get("quantity", 0) or 0) > 0]
+        if unpacked_docs:
+            unpacked_labels = [f"{j.get('style_code')} ({j.get('color')} Sz {j.get('size')})" for j in unpacked_docs]
+            raise HTTPException(
+                400,
+                f"Some selected jobs do not have packed cartons. Please pack cartons before dispatching: {', '.join(unpacked_labels[:5])}"
+            )
 
     # Sort cartons by style_code, color, numeric size, and ID so multi-card merged dispatches are sequentially numbered
     def _carton_sort_key(c):

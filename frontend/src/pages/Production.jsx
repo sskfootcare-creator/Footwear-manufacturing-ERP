@@ -6037,12 +6037,26 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
   const [archivedDone, setArchivedDone] = useState(false);
   const [idemKey] = useState(() => `disp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
+  const archivableJobIds = useMemo(() => {
+    return allRows
+      .filter(r => {
+        if (!r?.id) return false;
+        const fullQty = Number(r.quantity || 0);
+        if (fullQty <= 0) return true;
+        const q = dispatchQuantities[r.id];
+        const nowQty = q !== undefined ? (q === "" ? 0 : Number(q)) : (r.completed_qty != null ? Number(r.completed_qty) : fullQty);
+        return nowQty > 0;
+      })
+      .map(r => r.id);
+  }, [allRows, dispatchQuantities]);
+
   const handleVerifyAndArchive = async () => {
-    if (!jobIds.length) return;
+    const targetIds = done?.dispatched_job_ids || archivableJobIds;
+    if (!targetIds.length) return;
     setArchiving(true);
     try {
-      const res = await http.post("/production/jobs/archive", { job_ids: jobIds });
-      const count = res.data?.archived_count || jobIds.length;
+      const res = await http.post("/production/jobs/archive", { job_ids: targetIds });
+      const count = res.data?.archived_count || targetIds.length;
       setArchivedDone(true);
       alert(`Verified and moved ${count} production card(s) to Archive.`);
       onSuccess?.();
@@ -6058,9 +6072,10 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
   // Industry-standard safety net: if operator skips clicking "Verify & Move to Archive"
   // and closes the modal after generating dispatch docs, automatically archive the dispatched cards.
   const handleSafeClose = async () => {
-    if (done && !archivedDone && jobIds.length > 0 && !archiving) {
+    const targetIds = done?.dispatched_job_ids || archivableJobIds;
+    if (done && !archivedDone && targetIds.length > 0 && !archiving) {
       try {
-        await http.post("/production/jobs/archive", { job_ids: jobIds });
+        await http.post("/production/jobs/archive", { job_ids: targetIds });
         setArchivedDone(true);
         onSuccess?.();
         await load();
@@ -6081,8 +6096,15 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
           const packedJobIds = new Set(cartonsWithJobId.map(c => String(c.job_id)));
           const missing = [];
           activeGroups.forEach(g => {
-            const gJobIds = (g.rows || []).map(r => String(r.id));
-            const hasPacked = gJobIds.some(jid => packedJobIds.has(jid));
+            const nonZeroRows = (g.rows || []).filter(r => {
+              const fullQty = Number(r.quantity || 0);
+              if (fullQty <= 0) return false;
+              const q = dispatchQuantities[r.id];
+              const nowQty = q !== undefined ? (q === "" ? 0 : Number(q)) : (r.completed_qty != null ? Number(r.completed_qty) : fullQty);
+              return nowQty > 0;
+            });
+            if (!nonZeroRows.length) return;
+            const hasPacked = nonZeroRows.some(r => packedJobIds.has(String(r.id)));
             if (!hasPacked) missing.push(g);
           });
           setUnpackedCards(missing);
@@ -6091,7 +6113,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
         }
       })
       .catch(() => {});
-  }, [jobIds, activeGroups, isMerged]);
+  }, [jobIds, activeGroups, isMerged, dispatchQuantities]);
 
   const downloadFile = async (type, filename, mimeType) => {
     if (!done?.dispatch_record_id) return;
@@ -6151,7 +6173,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
       a.href = url; a.download = `Dispatch-${safeInvoiceNo}.zip`;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(url);
-      setDone({ dispatch_record_id: drId, invoice_no: invoiceNo });
+      setDone({ dispatch_record_id: drId, invoice_no: invoiceNo, dispatched_job_ids: archivableJobIds });
       onSuccess?.();
       await load();
     } catch (e) {
@@ -6165,7 +6187,7 @@ function DispatchDialog({ group, groups, onClose, load, onSuccess }) {
       } catch {}
       setErr(msg);
     } finally { setLoading(false); }
-  }, [form, poId, jobIds, dispatchQuantities, unpackedCards, onSuccess, load]);
+  }, [form, poId, jobIds, dispatchQuantities, unpackedCards, archivableJobIds, isMerged, idemKey, onSuccess, load]);
 
   const ic = "w-full border border-slate-300 px-2.5 py-2.5 text-sm text-slate-800 focus:border-[#0D9488] outline-none min-h-[44px]";
 
